@@ -2,6 +2,15 @@
 
 ## 0.4.0 (unreleased)
 
+- **Remote data over SSH:** *Open…* is now a file browser for this computer and for folders on other machines reached
+  with the system `ssh` (named remotes in `~/.moorlight/remotes.json`; `~/.ssh/config`, ProxyJump and ControlMaster
+  apply). One connection per host runs a small Python helper there, so listings are fast even where login shells are
+  slow. Files are cached under `~/.moorlight/remote/` and fetched again when changed (also by `reload`); refinement
+  folders copy only the files they use; models save back to the remote folder. `host:/path`, `ssh://host/path` and
+  `name:path` work on the command line, in `moorlight cmd` and for Claude. New commands `browse`, `open_path`,
+  `remote_add`, `remotes_list`, `remote_remove`.
+- The command API takes only `application/json` and the websocket only the viewer's own page, so other web pages open
+  in the browser cannot drive the viewer.
 - **Publication figures:** *Figure…* button and `figure` command: the current view at journal size (89/120/183 mm or
   16:9; 300/600 dpi), orthographic, maps as nested transparent surfaces (1, 1.5, 2.25 × level; weaker more transparent),
   carved to the shown atoms with an uncarved companion and a warning when carving hides density, labels as editable SVG

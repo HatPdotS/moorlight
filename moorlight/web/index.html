@@ -132,6 +132,43 @@
   </div>
   <div id="status">Ready</div>
 </div>
+<div id="open-dlg" class="hidden">
+  <div id="open-box" role="dialog" aria-labelledby="open-head">
+    <h2 id="open-head">Open</h2>
+    <div class="row">
+      <label for="open-loc" class="hint">Location</label>
+      <select id="open-loc" style="flex:1"></select>
+      <button id="open-loc-remove" class="hidden" title="Forget this remote (files already fetched stay cached)">Remove</button>
+    </div>
+    <div id="open-add" class="hidden">
+      <p class="hint">A folder on another machine, reached with your own <code>ssh</code> (keys, agent, Kerberos and
+        ~/.ssh/config all apply). Moorlight cannot type passwords or one-time codes: for such hosts, open a shared
+        connection once in a terminal first (the error message shows the command).</p>
+      <label>Name <input id="open-add-name" placeholder="merlin" spellcheck="false"></label>
+      <label>Host <input id="open-add-host" placeholder="alias from ~/.ssh/config, or user@host" spellcheck="false"></label>
+      <label>Folder <input id="open-add-path" value="~" spellcheck="false" title="start folder on the remote machine"></label>
+      <div class="row"><button id="open-add-ok">Connect and add</button><button id="open-add-cancel">Cancel</button>
+        <span id="open-add-msg" class="hint"></span></div>
+    </div>
+    <div id="open-browse">
+      <div class="row">
+        <button id="open-up" title="Parent folder (Backspace)">↑</button>
+        <input id="open-path" style="flex:1" spellcheck="false" title="a folder or file; Enter to go there">
+        <button id="open-go">Go</button>
+      </div>
+      <div id="open-list" tabindex="0"></div>
+      <div class="row">
+        <label class="hint"><input type="checkbox" id="open-all"> all files</label>
+        <span id="open-msg" class="hint" style="flex:1"></span>
+      </div>
+      <div class="row">
+        <button id="open-dir" title="Load this folder as a refinement run: TorchRef, phenix or refmac output (models, MTZ, dictionaries)">Open this folder</button>
+        <span style="flex:1"></span>
+        <button id="open-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="figure-dlg" class="hidden">
   <form id="figure-form">
     <h2 id="figure-head">Publication figure</h2>

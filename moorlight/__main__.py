@@ -2,12 +2,14 @@
 
     python -m moorlight refined.pdb refined.mtz
     python -m moorlight path/to/torchref/run/
+    python -m moorlight merlin:/data/user/me/run/      # over SSH (host from ~/.ssh/config)
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import socket
 import threading
 import webbrowser
@@ -49,7 +51,8 @@ def main():
         sys.exit(share_main(sys.argv[2:]))
     ap = argparse.ArgumentParser(prog="moorlight", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("files", nargs="*", help="PDB/mmCIF models, MTZ files (file.mtz:label names the maps), CCP4 maps (file.map:label), "
-                                             "restraint CIFs or TorchRef dirs.\n`moorlight cmd ...` drives a running viewer (see `moorlight cmd --help`)")
+                                             "restraint CIFs or TorchRef dirs; on another machine as host:/path (SSH).\n"
+                                             "`moorlight cmd ...` drives a running viewer (see `moorlight cmd --help`)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--workdir", default=None, help="directory for chat / relative paths (default: first file's dir)")
@@ -74,35 +77,34 @@ def main():
     from .server import App, write_state_file
     from .session import Session
 
+    from .remote import Remotes
+    remotes = Remotes()
     files, labels = [], {}
     for f in a.files:     # file.mtz:label
+        if remotes.is_remote(f):          # host:/path/maps.mtz[:label] on another machine
+            m = re.match(r"^(.*\.(?:mtz|map|ccp4|mrc)):([^/:]+)$", f, re.I)
+            if m:
+                f, labels[m.group(1)] = m.group(1), m.group(2)
+            files.append(f)
+            continue
         if not os.path.exists(f) and ":" in f and os.path.exists(f.rsplit(":", 1)[0]):
             f, lab = f.rsplit(":", 1)
             labels[os.path.abspath(f)] = lab
         files.append(os.path.abspath(f))
-    workdir = a.workdir or (files[0] if files and os.path.isdir(files[0]) else
-                            os.path.dirname(files[0]) if files else os.getcwd())
+    local = [f for f in files if not remotes.is_remote(f)]
+    workdir = a.workdir or (local[0] if local and os.path.isdir(local[0]) else
+                            os.path.dirname(local[0]) if local else os.getcwd())
     port = _free_port(a.port)
-    s = Session(workdir=os.path.abspath(workdir), sample_rate=a.sample_rate)
+    s = Session(workdir=os.path.abspath(workdir), sample_rate=a.sample_rate, remotes=remotes)
     app = App(s, chat_opts={"allow_bash": a.allow_bash, "model": a.model, "port": port})
 
+    remotes.progress = lambda text: print(text, flush=True)      # while loading the command line's files
     for f in files:
-        low = f.lower()
         try:
-            if os.path.isdir(f):
-                s.load_torchref(f)
-            elif low.endswith((".pdb", ".ent")) or (low.endswith((".cif", ".mmcif")) and _is_model(f)):
-                s.load_model(f)
-            elif low.endswith(".cif"):
-                s.add_dictionary(f)
-            elif low.endswith(".mtz"):
-                s.load_mtz(f, label=labels.get(f))
-            elif low.endswith((".map", ".ccp4", ".mrc")):
-                s.load_map(f, label=labels.get(f))
-            else:
-                print(f"skipping {f}: unknown type")
+            s.open_path(f, label=labels.get(f))
         except Exception as e:
             print(f"could not load {f}: {e}")
+    remotes.progress = lambda text: s.broadcast({"type": "status", "text": text})
 
     from .rsr import warm_up
     threading.Thread(target=lambda: _quiet(warm_up), daemon=True).start()
@@ -134,15 +136,6 @@ def _quiet(fn):
         fn()
     except Exception as e:
         print(f"TorchRef warm-up failed: {e}")
-
-
-def _is_model(path):
-    import gemmi
-    try:
-        doc = gemmi.cif.read(path)
-        return any(b.find_value("_atom_site.id") is not None or b.find_loop("_atom_site.id") for b in doc)
-    except Exception:
-        return False
 
 
 if __name__ == "__main__":

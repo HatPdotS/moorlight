@@ -76,6 +76,10 @@ class App:
             for n, c in COMMANDS.items()])
 
     async def cmd(self, request):
+        # JSON only: a web page on another site cannot send that without a CORS preflight, which is refused, so
+        # other pages open in the browser cannot drive the viewer (save files, reach remote machines over SSH)
+        if request.content_type != "application/json":
+            return web.json_response({"ok": False, "error": "send the command as application/json"}, status=415)
         body = await request.json()
         name, args = body.get("cmd"), body.get("args") or {}
         src = body.get("source", "ui")
@@ -163,6 +167,9 @@ class App:
         return web.Response(body=b"".join(parts), content_type="application/octet-stream")
 
     async def ws(self, request):
+        origin = request.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1] != request.host:     # only the viewer's own page (or non-browser clients)
+            raise web.HTTPForbidden(text="websocket from another site")
         ws = web.WebSocketResponse(max_msg_size=64 * 1024 * 1024)
         await ws.prepare(request)
         self.clients.add(ws)
