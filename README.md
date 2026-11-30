@@ -21,6 +21,11 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
 
   `load_mtz` takes a `label` (map name), explicit `columns` (`F,PHI[,kind[,name]]`) and a `d_min` to compare data sets at
   matched resolution. Maps can be renamed (`rename_map`).
+  *Blur* / *Sharpen* under each map's level slider apply a B-factor to the map (20 Å² per click, or type B): its
+  coefficients are multiplied by exp(−B/(4d²)), so B > 0 brings out weak, disordered features and B < 0 high-resolution
+  detail; *as read* (B = 0) restores it (`blur_map map_id= b=`). B is applied to the map as read, the level stays in σ,
+  and sharpening never amplifies beyond the data's resolution. It works for MTZ and CCP4 maps, survives `reload` and
+  *Update phases*, and is saved in session manifests (`b_blur`).
 
   Maps are drawn as Coot-style chicken wire within a 10 Å radius of the centre. The scroll wheel changes the level of the map marked ●.
   Each map has a level slider (log scale up to the map's strongest value, as in shared pages), the level in σ and on the

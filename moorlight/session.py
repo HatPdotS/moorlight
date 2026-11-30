@@ -864,7 +864,7 @@ class Session:
                 for x in xs:
                     if x.f:
                         new = XMap.from_mtz(mtz, x.f, x.phi, x.kind, x.name, src, self.sample_rate, d_min=x.d_min)
-                        x.grid, x.mean, x.rms = new.grid, new.mean, new.rms
+                        x.set_base(new.grid)        # keeps a blur / sharpening B
             self.push_maps()
             self.broadcast({"type": "maps_changed"})
         self.say(f"reloaded {m.name}")
@@ -973,6 +973,9 @@ class Session:
                         if name and len(infos) == 1:
                             x.name = str(name)
                         shown = e.get("visible", False) if any_shown else i == 0
+                        if e.get("b_blur") is not None and float(e["b_blur"]) != x.b_blur:
+                            with self.lock:          # before the level: level_abs refers to the map as shown
+                                x.blur(float(e["b_blur"]))
                         self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"),
                                      level_abs=e.get("level_abs"), radius=e.get("radius"), color=e.get("color"),
                                      refinement_map=bool(e.get("refinement_map")) or None)
@@ -1064,6 +1067,8 @@ class Session:
                 e.update(f=x.f, phi=x.phi)
             if x.d_min:
                 e["d_min"] = x.d_min
+            if x.b_blur:
+                e["b_blur"] = x.b_blur
             if x.id == self.refinement_map:
                 e["refinement_map"] = True
             out["maps"].append(e)
@@ -1316,6 +1321,26 @@ class Session:
         x = self.maps[int(map_id)]
         x.name = str(name)
         self.push_maps()
+        return x.info()
+
+    @command("Blur or sharpen a map by a B-factor: its Fourier coefficients are multiplied by exp(-B/(4 d^2)). "
+             "B > 0 blurs (weak, disordered features come out), B < 0 sharpens (detail at high resolution), 0 restores "
+             "the map as read. Applied to the map as read, not added to the current B; the level stays in sigma.",
+             {"map_id": ("integer", "map id"), "b": ("number", "B in Å^2 (e.g. 50 to blur, -30 to sharpen, 0 to reset)")},
+             view_only=True)
+    def blur_map(self, map_id, b):
+        x = self.maps.get(int(map_id))
+        if x is None:
+            raise ValueError(f"no map {map_id}")
+        b = float(b)
+        if not -500 <= b <= 2000:
+            raise ValueError("B should be between -500 and 2000 Å²")
+        with self.lock:                  # one blur at a time (requests run in threads)
+            x.blur(b)
+        self.push_maps()
+        self.broadcast({"type": "maps_changed"})
+        what = "as read" if not b else ("blurred" if b > 0 else "sharpened") + f" by B = {b:+g} Å²"
+        self.say(f"map [{x.id}] {x.name} {what} (rms {x.rms:.3g})")
         return x.info()
 
     @command("Close a map.", {"map_id": ("integer", "")})
@@ -2163,7 +2188,8 @@ class Session:
                 self.maps[new.id] = new
                 x = new
             else:
-                x.grid, x.resolution = new.grid, new.resolution
+                x.resolution = new.resolution
+                x.set_base(new.grid)          # keeps a blur / sharpening B
             done.append(f"[{x.id}] {x.name}")
         self.push_maps()
         self.broadcast({"type": "maps_changed"})

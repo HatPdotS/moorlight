@@ -1592,8 +1592,32 @@ function renderMapList() {
     num.onchange = () => setLevel(m, +num.value, num);
     const scale = document.createElement("div");
     scale.className = "scale";
+    // blur (B > 0) / sharpen (B < 0): the map's coefficients times exp(-B/(4 d²)), applied to the map as read
+    const blur = document.createElement("div");
+    blur.className = "blur";
+    blur.innerHTML = `<button type="button" title="Sharpen: B − ${BLUR_STEP} Å²">Sharpen</button>` +
+      `<label title="B applied to the map (Å²): > 0 blurred, < 0 sharpened, 0 as read">B <input type="number" step="${BLUR_STEP}"> Å²</label>` +
+      `<button type="button" title="Blur: B + ${BLUR_STEP} Å²">Blur</button>` +
+      `<button type="button" class="reset" title="Back to the map as read">as read</button>`;
+    const [sharpen, blurBtn, reset] = blur.querySelectorAll("button");
+    const bnum = blur.querySelector("input");
+    bnum.value = i.b_blur || 0;
+    reset.hidden = !i.b_blur;
+    blur.classList.toggle("on", !!i.b_blur);
+    const setB = (b) => {          // quick clicks add up in the field; one request once they stop
+      bnum.value = b;
+      blurPending.set(id, b);
+      status(`Map [${id}]: B ${b > 0 ? "+" : ""}${b} Å²…`);
+      clearTimeout(blurTimers.get(id));
+      blurTimers.set(id, setTimeout(() => { blurPending.delete(id); cmd("blur_map", { map_id: id, b }); }, 250));
+    };
+    if (blurPending.has(id)) bnum.value = blurPending.get(id);     // a re-render must not drop clicks still pending
+    sharpen.onclick = () => setB((+bnum.value || 0) - BLUR_STEP);
+    blurBtn.onclick = () => setB((+bnum.value || 0) + BLUR_STEP);
+    reset.onclick = () => setB(0);
+    bnum.onchange = () => setB(+bnum.value || 0);
     m.ui = { range, num, scale };
-    wrap.append(div, lvl, scale);
+    wrap.append(div, lvl, blur, scale);
     box.appendChild(wrap);
     updateLevelUI(m);
     const o = document.createElement("option");
@@ -1608,6 +1632,8 @@ function renderMapList() {
 // Levels as in shared pages: sliders on a log scale from 1σ (difference maps) or 0.3σ (density) to the map's largest
 // value, so the usual 1-6σ get most of the travel and the strongest peaks are still in reach.
 const levelStep = (m) => (m.info.kind === "diff" ? 0.5 : 0.25);
+const BLUR_STEP = 20;     // Å² per Blur / Sharpen click
+const blurTimers = new Map(), blurPending = new Map();   // per map: the request waiting for clicks to stop
 const fmt3 = (v) => { const a = Math.abs(v); return a && (a < 1e-3 || a >= 1e5) ? v.toExponential(2) : String(+v.toPrecision(3)); };
 function levelRange(m) {
   const lo = m.info.kind === "diff" ? 1 : 0.3;

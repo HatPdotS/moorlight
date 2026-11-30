@@ -66,6 +66,7 @@ What the commands cover:
   another machine work over SSH as `host:/path` or `name:path` (named remotes: `remotes_list`, `remote_add`); `browse`
   lists a local or remote folder.
 - **Showing:** `goto`, `goto_atom`, `frame_atoms`, `set_center`, `set_map` (visible, level in σ, colour), `rename_map`,
+  `blur_map` (B-factor: > 0 blurs, < 0 sharpens, 0 restores the map as read),
   `set_molecule` / `solo` (visibility, carbon colour), `label_atoms`, `show_distance`, `screenshot`;
   `slice` draws the map on a plane (as in shared pages): `slice atoms='["A/401 C1", "A/401 C2", "A/401 C3"]'` lays it
   through atoms and turns the view onto it, `fix`, `depth`, `thickness`, `style=mesh` goes back. It returns the strongest
