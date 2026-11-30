@@ -87,7 +87,7 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
 ligand at the screen centre), *Refine* (the *Reciprocal* | *Real space* switch; triple, zone, sphere; fix atoms; update
 phases) and *Figure* (distance; preview, figure) show their tools as buttons in captioned groups below the tab row, each
 with its key. The tab holding the active tool is lit. Double-click a tab to collapse the ribbon to its tab row; a tab
-then opens its tools over the view until you pick one. The quick access row (top left) holds undo, redo and the tools
+then opens its tools over the view until you pick one. The quick access row (top right, next to help) holds undo, redo and the tools
 you add with a right-click on a ribbon button (right-click a quick button to remove it). Quick tools, the last tab and
 the collapsed state are kept for you in `~/.moorlight/ui.json` (`set_quick_tools`, `set_ribbon`), so every viewer opens
 the same way.

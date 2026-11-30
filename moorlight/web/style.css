@@ -179,11 +179,12 @@ body.preview #labels { display: none; }
 #toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0; position: relative; z-index: 25; }
 #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 6px 0; }
 #topbar .flex-gap { flex: 1; }
-#qat { display: flex; align-items: center; gap: 3px; padding: 0 8px 0 2px; margin-right: 4px; border-right: 1px solid var(--border); }
+#qat { display: flex; align-items: center; gap: 3px; padding: 0 6px 0 8px; margin: 0 4px 0 6px;     /* right of the tabs */
+  border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
 #qat > button { min-width: 28px; }
 #quickbar { display: flex; flex-wrap: wrap; gap: 3px; }
 #qat button { padding: 2px 7px; font-size: 12px; }
-#ribbon-tabs { display: flex; gap: 2px; align-self: flex-end; }
+#ribbon-tabs { display: flex; gap: 2px; align-self: flex-end; margin-left: 4px; }
 #ribbon-tabs button { border-radius: 5px 5px 0 0; border-bottom-color: transparent; background: transparent; padding: 4px 12px; }
 #ribbon-tabs button[aria-selected="true"] { background: var(--panel2); border-color: var(--border); border-bottom-color: var(--panel2);
   position: relative; top: 1px; }
