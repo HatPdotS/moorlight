@@ -90,10 +90,14 @@ def map_from_mtz(mtz, f, phi, sample_rate=3.0, d_min=None):
     return a.transform_f_phi_to_map(sample_rate=sample_rate)
 
 
-def blur_grid(grid, b, d_min=None):
-    """The map with its Fourier coefficients multiplied by exp(-B s^2 / 4), s = 1/d: B > 0 blurs, B < 0 sharpens.
-    Works from the map itself (forward and back FFT), so it needs no MTZ. When sharpening, terms beyond d_min (the
-    data's resolution, if known) are left out instead of amplified."""
+# Blur / sharpen limits (Å^2). Blurring is capped at a B no map needs; sharpening also so that no term is amplified
+# more than SHARPEN_MAX_GAIN (at the data's resolution limit), which keeps float32 maps far from overflow.
+B_MIN, B_MAX = -300.0, 1000.0
+SHARPEN_MAX_GAIN = 1e6
+
+
+def _fphi_s2(grid):
+    """Fourier coefficients of a map (half-l grid) and 1/d^2 for each of them."""
     fphi = gemmi.transform_map_to_f_phi(grid, half_l=True)
     arr = np.array(fphi, copy=False)
     nu, nv, nw = arr.shape
@@ -102,16 +106,34 @@ def blur_grid(grid, b, d_min=None):
     l = np.arange(nw)[None, None, :]                        # half_l: l = 0 .. nw-1 only
     fr = np.array(grid.unit_cell.frac.mat.tolist())          # s (Å^-1, Cartesian) = h_row @ frac
     s2 = sum((h * fr[0, j] + k * fr[1, j] + l * fr[2, j]) ** 2 for j in range(3))
+    return fphi, arr, s2
+
+
+def _data_s2_max(arr, s2):
+    """1/d_min^2 of the data in a map: beyond it the coefficients are only FFT round-off (|F| < 1e-4 of the peak)."""
+    mag = np.abs(arr)
+    sig = mag > 1e-4 * mag.max()
+    return float(s2[sig].max()) if sig.any() else 0.0
+
+
+def b_limits(d_min):
+    """(lowest, highest) B for a map whose data reach d_min Å (None: unknown, only the fixed caps)."""
+    lo = B_MIN
+    if d_min:
+        lo = max(B_MIN, -4.0 * np.log(SHARPEN_MAX_GAIN) * d_min ** 2)
+    return round(float(lo), 1), B_MAX
+
+
+def blur_grid(grid, b, d_min=None):
+    """The map with its Fourier coefficients multiplied by exp(-B s^2 / 4), s = 1/d: B > 0 blurs, B < 0 sharpens.
+    Works from the map itself (forward and back FFT), so it needs no MTZ. When sharpening, terms beyond d_min (the
+    data's resolution, if known; else where the coefficients end) are left out instead of amplified."""
+    fphi, arr, s2 = _fphi_s2(grid)
     if b < 0:
         # never amplify beyond the data: past their resolution the coefficients are only FFT round-off, and
-        # exp(|B| s^2 / 4) would blow it up. Without a known d_min, the data end where |F| falls to ~1e-4 of its peak.
-        if d_min:
-            s2_max = 1.0 / d_min ** 2
-        else:
-            mag = np.abs(arr)
-            sig = mag > 1e-4 * mag.max()
-            s2_max = float(s2[sig].max()) if sig.any() else 0.0
-        factor = np.where(s2 <= s2_max * 1.0001, np.exp(-float(b) / 4.0 * s2), 0.0)
+        # exp(|B| s^2 / 4) would blow it up
+        s2_max = 1.0 / d_min ** 2 if d_min else _data_s2_max(arr, s2)
+        factor = np.where(s2 <= s2_max * 1.0001, np.exp(np.minimum(-float(b) / 4.0 * s2, 80.0)), 0.0)
     else:
         factor = np.exp(-float(b) / 4.0 * s2)
     arr *= factor.astype(arr.dtype)
@@ -214,6 +236,7 @@ class XMap:
         self.style = "mesh"
         self.b_blur = 0.0      # B (Å^2) applied to the map: > 0 blurred, < 0 sharpened, 0 as read
         self._base = None      # the values as read while a B is applied
+        self._d_est = None     # CCP4 maps: data resolution read off the coefficients (for the sharpening limit)
 
     @property
     def grid(self) -> gemmi.FloatGrid:
@@ -250,15 +273,38 @@ class XMap:
         x.d_min = d_min
         return x
 
+    def data_d_min(self, estimate=True):
+        """Resolution of the data behind the map: an MTZ map's own; for a CCP4 map read off its coefficients (once;
+        None if not estimated yet and estimate=False)."""
+        if self.f:
+            return self.resolution
+        if self._d_est is None and estimate:
+            _, arr, s2 = _fphi_s2(self._base if self._base is not None else self.grid)
+            s2_max = _data_s2_max(arr, s2)
+            self._d_est = 1.0 / np.sqrt(s2_max) if s2_max > 0 else 0.0
+        return self._d_est or None
+
+    def b_limits(self, estimate=True):
+        return b_limits(self.data_d_min(estimate))
+
     def blur(self, b):
-        """Apply B (Å^2) to the map as read: > 0 blurs, < 0 sharpens, 0 restores it. Levels stay in sigma."""
-        b = round(float(b), 2)
+        """Apply B (Å^2) to the map as read: > 0 blurs, < 0 sharpens, 0 restores it. Levels stay in sigma.
+        B outside b_limits() is clamped to them; returns the B applied. A result that is not finite (or empty) is
+        not kept."""
+        lo, hi = self.b_limits()
+        b = round(min(max(float(b), lo), hi), 2)
         if self._base is None:
             self._base = self.grid                # the values as read
-        self.b_blur = b
-        self.grid = self._base if b == 0 else blur_grid(self._base, b, self.resolution if self.f else None)
         if b == 0:
-            self._base = None
+            self.grid, self._base, self.b_blur = self._base, None, 0.0
+            return 0.0
+        g = blur_grid(self._base, b, self.data_d_min())
+        a = np.array(g, copy=False)
+        if not np.isfinite(a).all() or float(a.std()) <= 0:
+            raise ValueError(f"B = {b:+g} Å² gives no usable map here; the map is unchanged")
+        self.b_blur = b
+        self.grid = g
+        return b
 
     def set_base(self, grid):
         """New values as read (e.g. reloaded): the current B is applied to them."""
@@ -275,6 +321,7 @@ class XMap:
             "color": self.color, "radius": self.radius, "resolution": round(self.resolution, 2), "d_min": self.d_min,
             "max_sigma": None if self.max_sigma is None else round(self.max_sigma, 2),
             "b_blur": self.b_blur,
+            "b_limits": list(self.b_limits(estimate=False)),
         }
 
     def spacing(self):

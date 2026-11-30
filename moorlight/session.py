@@ -925,6 +925,7 @@ class Session:
             for xid in list(self.maps):
                 self.close_map(xid)
         done, kept, errors = {"models": [], "maps": []}, {"models": [], "maps": []}, []
+        notes = []                       # things opened, but not exactly as written (e.g. a B outside the limits)
         if load_files:
             for d in man.get("dictionaries", []):
                 try:
@@ -979,8 +980,13 @@ class Session:
                             x.name = str(name)
                         shown = e.get("visible", False) if any_shown else i == 0
                         if e.get("b_blur") is not None and float(e["b_blur"]) != x.b_blur:
+                            want = float(e["b_blur"])
                             with self.lock:          # before the level: level_abs refers to the map as shown
-                                x.blur(float(e["b_blur"]))
+                                got = x.blur(want)
+                            if round(want, 2) != got:
+                                lo, hi = x.b_limits()
+                                notes.append(f"map {x.name}: B {want:+g} Å² clamped to {got:+g} Å² "
+                                             f"(this map allows {lo:+g} to {hi:+g})")
                         self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"),
                                      level_abs=e.get("level_abs"), radius=e.get("radius"), color=e.get("color"),
                                      refinement_map=bool(e.get("refinement_map")) or None)
@@ -998,7 +1004,8 @@ class Session:
                 errors.append(f"refinement: {ex}")
         title = man.get("title") or os.path.basename(where)
         self.session_title = man.get("title") or self.session_title
-        out = {"title": title, "models": done["models"], "maps": done["maps"], "already_open": kept, "errors": errors}
+        out = {"title": title, "models": done["models"], "maps": done["maps"], "already_open": kept, "errors": errors,
+               "notes": notes}
         tour = man.get("tour") or {}
         self.push_maps()
         if tour.get("stops"):
@@ -1016,7 +1023,8 @@ class Session:
         self.say(f"session {title}: {len(done['models'])} models, {len(done['maps'])} maps opened"
                  + (f", {len(kept['models']) + len(kept['maps'])} already open" if kept["models"] or kept["maps"] else "")
                  + (f", tour of {len(tour['stops'])} stops" if tour.get("stops") else "")
-                 + (f"; {len(errors)} not opened: " + "; ".join(errors) if errors else ""))
+                 + (f"; {len(errors)} not opened: " + "; ".join(errors) if errors else "")
+                 + ("; note: " + "; ".join(notes) if notes else ""))
         return out
 
     def _apply_view(self, v):
@@ -1330,23 +1338,35 @@ class Session:
 
     @command("Blur or sharpen a map by a B-factor: its Fourier coefficients are multiplied by exp(-B/(4 d^2)). "
              "B > 0 blurs (weak, disordered features come out), B < 0 sharpens (detail at high resolution), 0 restores "
-             "the map as read. Applied to the map as read, not added to the current B; the level stays in sigma.",
-             {"map_id": ("integer", "map id"), "b": ("number", "B in Å^2 (e.g. 50 to blur, -30 to sharpen, 0 to reset)")},
+             "the map as read. Applied to the map as read, not added to the current B; the level stays in sigma. "
+             "B is capped (map info b_limits): at most +1000 Å², and sharpening at most -300 Å² and no more than a "
+             "10^6-fold boost at the data's resolution (e.g. -179 Å² at 1.8 Å); a value outside is set to the limit.",
+             {"map_id": ("integer", "map id"), "b": ("number", "B in Å² (e.g. 50 to blur, -30 to sharpen, 0 to reset)")},
              view_only=True)
     def blur_map(self, map_id, b):
         x = self.maps.get(int(map_id))
         if x is None:
             raise ValueError(f"no map {map_id}")
-        b = float(b)
-        if not -500 <= b <= 2000:
-            raise ValueError("B should be between -500 and 2000 Å²")
+        try:
+            want = float(b)
+        except (TypeError, ValueError):
+            raise ValueError(f"B must be a number, not {b!r}") from None
+        if want != want or want in (float("inf"), float("-inf")):
+            raise ValueError("B must be a finite number")
         with self.lock:                  # one blur at a time (requests run in threads)
-            x.blur(b)
+            got = x.blur(want)
         self.push_maps()
         self.broadcast({"type": "maps_changed"})
-        what = "as read" if not b else ("blurred" if b > 0 else "sharpened") + f" by B = {b:+g} Å²"
+        what = "as read" if not got else ("blurred" if got > 0 else "sharpened") + f" by B = {got:+g} Å²"
+        capped = round(want, 2) != got
+        if capped:
+            lo, hi = x.b_limits()
+            d = x.data_d_min()
+            why = (f"sharpening limit for {d:.2f} Å data" if got == lo and lo > -300 and d else
+                   "lowest B allowed" if got == lo else "highest B allowed")
+            what += f" (asked {want:+g}: capped at the {why})"
         self.say(f"map [{x.id}] {x.name} {what} (rms {x.rms:.3g})")
-        return x.info()
+        return {**x.info(), "requested_b": want, "capped": capped}
 
     @command("Close a map.", {"map_id": ("integer", "")})
     def close_map(self, map_id):
