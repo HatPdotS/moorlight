@@ -58,7 +58,10 @@ Values are read as JSON when possible (numbers, `true`, lists), otherwise as str
 `A/85 CA`, `A/85 LYS CA:B` (altloc B), `2#A/85 SG` (molecule 2), `A/85` (residue centroid).
 
 What the commands cover:
-- **Loading:** `load_model`, `load_mtz` (TorchRef, phenix, Fo-Fo and polder columns detected; `label`, `columns`, `d_min`),
+- **Sessions:** `load_session` opens a `*.moorlight.json` manifest (models, maps with columns/levels/visibility, view;
+  relative paths follow the manifest, also over SSH); `save_session` writes the current state as one. To show results of
+  processing on a cluster, write a manifest there (`moorlight.manifest.Manifest`, standard library only) and open it.
+- **Loading:** `load_model` (`name`), `load_mtz` (TorchRef, phenix, Fo-Fo and polder columns detected; `label`, `columns`, `d_min`),
   `load_map`, `load_torchref`, `reload` after a refinement finished; `open_path` opens any of these by type. Paths on
   another machine work over SSH as `host:/path` or `name:path` (named remotes: `remotes_list`, `remote_add`); `browse`
   lists a local or remote folder.
@@ -78,8 +81,9 @@ What the commands cover:
   `accept_refinement` / `reject_refinement`,
   `fix_atoms`, `add_altconf`, `rotamers` / `set_rotamer`, `mutate`, `flip_peptide`, `add_water`, `add_ion`, `find_waters`,
   `add_ligand`, `add_residue`, `renumber`, `delete`, `set_occupancy`, `set_bfactor`, `undo` / `redo`, `save_model`.
-- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour can be stepped
-  through with ◀ ▶ in the viewer without an agent.
+- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour is a
+  session manifest opening on its first stop (also `load_session`, also host:/path); it can be stepped through with ◀ ▶ in
+  the viewer without an agent.
 
 ## Working with the user
 

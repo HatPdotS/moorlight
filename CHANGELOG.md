@@ -10,6 +10,18 @@
   while the atoms stay the same. The real-space fit is the other choice, and the only one for data without amplitudes
   and for the difference target.
 - **Update phases** (`update_phases`): new 2mFo-DFc and mFo-DFc from the current model, in place of the shown maps.
+- **Session manifests** (`*.moorlight.json`, `load_session`, `save_session`): models, maps (columns with weights,
+  names, σ or absolute levels, radius, visibility), dictionaries, view, tour and refinement data in one JSON file whose
+  relative paths follow it, so a manifest written on a cluster opens locally or over SSH. `moorlight.manifest.Manifest`
+  writes one with the standard library only. Also `load_model name=`, `rename_molecule`, `set_map level_abs=`, and
+  `set_refinement_options data= columns=` for the observed data.
+- **Tours are session manifests:** `tour_save` writes a manifest with the stops (opening on the first one; local or
+  over SSH), `tour_load` and `load_session` are one path, older tour files still open, and models or maps already open
+  are not loaded again. Scripts add stops with `Manifest.stop()`; a stop without a maps list leaves the maps as they are.
+- Reciprocal-space refinement passes its columns to TorchRef explicitly, and never picks an MTZ with several observed
+  data sets (e.g. dark and light) without being told which.
+- Reciprocal-space refinement runs on the GPU when there is one (CUDA, then Metal; `--device`), about 2x faster than
+  the CPU for 17k atoms; dragging uses a lean Adam step (~8 updates/s at 17k atoms on Metal).
 - **Remote data over SSH:** *Open…* is now a file browser for this computer and for folders on other machines reached
   with the system `ssh` (named remotes in `~/.moorlight/remotes.json`; `~/.ssh/config`, ProxyJump and ControlMaster
   apply). One connection per host runs a small Python helper there, so listings are fast even where login shells are

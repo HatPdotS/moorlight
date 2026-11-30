@@ -36,17 +36,38 @@ ADAM_LR = 0.05                   # Å per step while an atom is dragged
 MAINTAIN_EVERY = 10              # Adam steps between TorchRef maintenance hooks (e.g. the non-bonded pair list)
 
 
-def data_columns(path):
-    """What TorchRef can refine against in an MTZ: 'F/SIGF', 'I/SIGI' (labels) or None (map coefficients only)."""
+def observed_sets(path):
+    """Observed data sets in an MTZ: ['F/SIGF', 'Fo_light/SIGFo_light', 'IMEAN/SIGIMEAN', ...] (amplitude or intensity
+    columns followed by their sigma). Difference amplitudes (dF, DF, WDF, FEXT...) are not observed data."""
     try:
         mtz = gemmi.read_mtz_file(path, with_data=False)
     except Exception:
-        return None
+        return []
     cols = list(mtz.columns)
+    out = []
     for i, c in enumerate(cols):
-        if c.type in ("F", "J") and i + 1 < len(cols) and cols[i + 1].type == "Q":
-            return f"{c.label}/{cols[i + 1].label}"
-    return None
+        if c.type in ("F", "J") and i + 1 < len(cols) and cols[i + 1].type == "Q" \
+                and c.label.split("_")[0].upper() not in ("DF", "WDF", "FEXT", "DELFWT", "FWT"):
+            out.append(f"{c.label}/{cols[i + 1].label}")
+    return out
+
+
+def data_columns(path):
+    """The observed data an MTZ can be refined against without asking: its one observed set, else None (none, or
+    several, e.g. dark and light data in a difference file: then the columns must be chosen explicitly)."""
+    sets = observed_sets(path)
+    return sets[0] if len(sets) == 1 else None
+
+
+def column_names(path, columns):
+    """'F/SIGF' or 'F,SIGF' -> TorchRef's column_names ({'F': .., 'SIGF': ..} or {'I': .., 'SIGI': ..}), checked."""
+    f, _, sig = columns.replace(",", "/").partition("/")
+    mtz = gemmi.read_mtz_file(path, with_data=False)
+    types = {c.label: c.type for c in mtz.columns}
+    if types.get(f) not in ("F", "J") or types.get(sig) != "Q":
+        raise ValueError(f"{columns}: not an amplitude or intensity column with its sigma in {path} "
+                         f"(observed data there: {', '.join(observed_sets(path)) or 'none'})")
+    return {"I": f, "SIGI": sig} if types[f] == "J" else {"F": f, "SIGF": sig}
 
 
 def pick_device(pref=None):
@@ -71,10 +92,14 @@ def _signature(mol):
 class RecipEngine:
     """A TorchRef LBFGSRefinement of one molecule against one data set, coordinates only."""
 
-    def __init__(self, mol, data_path, cif_paths=(), device=None):
+    def __init__(self, mol, data_path, cif_paths=(), device=None, columns=None):
         from torchref.refinement.lbfgs_refinement import LBFGSRefinement
 
         self.mol_id, self.data_path, self.cifs = mol.id, data_path, tuple(cif_paths)
+        self.columns = columns or data_columns(data_path)
+        if not self.columns:
+            raise ValueError(f"{os.path.basename(data_path)}: choose the observed data columns "
+                             f"({', '.join(observed_sets(data_path)) or 'none found'})")
         self.sig = _signature(mol)
         self.device = pick_device(device)
         self.note = None
@@ -83,7 +108,8 @@ class RecipEngine:
         os.close(fd)
         try:
             mol.write(tmp)
-            kw = dict(data_file=data_path, pdb=tmp, adp_mode="preserve")
+            kw = dict(data_file=data_path, pdb=tmp, adp_mode="preserve",
+                      column_names=column_names(data_path, self.columns))    # exactly the data the panel names
             if self.cifs:
                 kw["cif"] = list(self.cifs)
             with _lock:
@@ -113,9 +139,9 @@ class RecipEngine:
         self.build_time = time.time() - t0
         self.reflections = int(self.r.reflection_data.hkl.shape[0]) if hasattr(self.r, "reflection_data") else None
 
-    def fits(self, mol, data_path, cif_paths):
+    def fits(self, mol, data_path, cif_paths, columns=None):
         return (mol.id == self.mol_id and data_path == self.data_path and tuple(cif_paths) == self.cifs
-                and _signature(mol) == self.sig)
+                and (columns or data_columns(data_path)) == self.columns and _signature(mol) == self.sig)
 
     def sync(self, mol):
         """Copy the molecule's current coordinates into the TorchRef model (all atoms)."""
