@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- **Side panel toggle:** a » / « button at the right end of the toolbar (key `\`) hides the side panel or brings it back.
+  The panel is always a column on the right (the layout that stacked it under the view in windows up to 800 px is
+  gone); it starts hidden in portrait windows (taller than wide) and shown in landscape ones. A choice made with the
+  button is remembered per browser, separately for landscape and portrait.
 - **Faster map contours:** the chicken wire is now contoured directly as lines on the grid planes (marching squares in
   three orientations, as Coot draws it) with vectorised torch code, instead of marching cubes followed by a
   de-duplication of triangle edges that dominated the time. Same crossing points, about a third fewer lines: the
