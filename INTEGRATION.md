@@ -34,7 +34,7 @@ Rules:
 | 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (15cac32, f7bf740; rebuilt with neutral examples) | in `dev` (d00dc44) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
 | 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
-| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (from `dev` 34c86f4), worktree `.claude/worktrees/map-blur` | committed 2ceee15, merges cleanly, smoke 11/11; held: session manifests must keep a map's B (session `local_bdfdf109`) | – |
+| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (2ceee15, 19a0851) | in `dev` (d1497a7) | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -47,6 +47,8 @@ pick a free port (8799 and 8800 belong to viewers the user is working in; never 
 ```bash
 PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
 ```
+
+A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
 
 The `moorlight-blur` entry in the main checkout's `.claude/launch.json` is a working template for the browser pane: `/usr/bin/env PYTHONPATH=<worktree> <venv python> -P -m moorlight --no-browser --port <port> …`.
 
@@ -122,3 +124,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — reviewed 4680999 (tours are session manifests; user chose one format): smoke 11/11 with a new tour round-trip check, `dev` 10/10 with it; no code uses `tour_save`'s return value, both result-tour skills identical. Still held for the neutral examples.
 - 2026-11-30 — integrated 6 (exp/session-manifest 15cac32 + f7bf740, rebuilt so the project paths never enter history): merge d00dc44, smoke 11/11 on the branch and on `dev`, `dev` viewer loads with no console errors (spare port 8811, `server.json` restored). Removed the `wip/snapshot-*` branch and the check worktree; no branch contains the project names. Recorded 9 (map blur).
 - 2026-11-30 — reviewed 9 (exp/map-blur 2ceee15): merges cleanly onto `dev` 881edfc, smoke 11/11, but a blur is lost through save_session / load_session (B=60 reopens as 0). Held for that follow-up; added the round trip to `tools/smoke.py` (runs when `blur_map` exists).
+- 2026-11-30 — integrated 9 (exp/map-blur 19a0851, with the manifest follow-up: `b_blur` saved and reapplied): merge d1497a7, smoke 12/12 incl. the blur round trip; front end identical to the branch's viewer-checked commit. Tour stops restore display only and do not carry B (fine for now).
