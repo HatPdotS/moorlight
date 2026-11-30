@@ -19,6 +19,10 @@
   the render only); dialog fields for levels and legend text; *Export figures…* in the tour box; colour squares open a
   colour picker; *Show only near*, *Show all* and *H-bonds* buttons for the clicked atoms. Clicked labels and
   Distance-tool lines are kept in saved views and tour stops.
+- **TorchRef 0.8:** real-space refinement works with TorchRef 0.8 (tested with 0.8.1; `Model` no longer takes
+  `verbose`, which stopped every refinement). The C-beta dihedrals TorchRef 0.8 adds to the torsion restraints
+  (N-C-CA-CB, C-N-CA-CB: the CB tilt the chiral volume cannot see) are a full-weight term of their own, not part of
+  the down-weighted, switchable side-chain torsion term. TorchRef 0.7 still works.
 
 ## 0.3.0
 

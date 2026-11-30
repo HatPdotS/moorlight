@@ -3,7 +3,8 @@
 For every refinement a small sub-model (moving residues + a fixed shell) is
 written out and loaded into torchref.Model, so restraints always match the
 current, edited model and ligand dictionaries. Moving atoms are optimised
-against: TorchRef bond/angle/torsion/plane/chiral NLLs, a peptide omega term,
+against: TorchRef bond/angle/torsion/plane/chiral NLLs (and the C-beta dihedrals of
+TorchRef >= 0.8), a peptide omega term,
 a simple non-bonded repulsion, the (sigma-scaled) density of the refinement
 map, and harmonic "pull" springs for atoms being dragged in the viewer.
 """
@@ -77,11 +78,20 @@ def _patch_v05():
     _patched = True
 
 
+def _new_model(Model, **kw):
+    """torchref Model with the keyword arguments this TorchRef version takes (0.8 dropped `verbose`)."""
+    import inspect
+    params = inspect.signature(Model.__init__).parameters
+    if not any(p.kind is p.VAR_KEYWORD for p in params.values()):
+        kw = {k: v for k, v in kw.items() if k in params}
+    return Model(**kw)
+
+
 def load_restraints(pdb_path, cif_paths=()):
     """Build TorchRef restraints for a PDB file.
 
     Returns (restraints dict ``R[type][origin][property]``, list of (chain, resseq, icode, name) per atom),
-    for both the TorchRef 0.7 topology API and the older RestraintsNew API."""
+    for the TorchRef 0.7/0.8 topology API and the older RestraintsNew API."""
     os.environ.setdefault("TORCHREF_DEVICE", "cpu")
     from torchref.model.model import Model
     present = {r.name for ch in gemmi.read_structure(pdb_path)[0] for r in ch}
@@ -89,7 +99,7 @@ def load_restraints(pdb_path, cif_paths=()):
            or not os.path.basename(c)[:-4].isupper()]
     with _torchref_lock:
         if _is_v07():
-            m = Model(verbose=0, device=torch.device("cpu"), cif_path=use or None)
+            m = _new_model(Model, verbose=0, device=torch.device("cpu"), cif_path=use or None)
             m.load_pdb(pdb_path)
             rr = m.restraints.restraints
             c = m.ctx.topology.columns()
@@ -101,7 +111,7 @@ def load_restraints(pdb_path, cif_paths=()):
                                                       "references": z, "sigmas": z, "periods": z.long()}
             return rr, atoms
         _patch_v05()
-        m = Model(verbose=0, device=torch.device("cpu"))
+        m = _new_model(Model, verbose=0, device=torch.device("cpu"))
         m.load_pdb(pdb_path)
         if use:
             m.set_restraints_cif(use)
@@ -245,12 +255,23 @@ class RSRJob:
         sel = keep(ai) & drop_bad(ai)
         self.terms["angle"] = (ai[sel], a["references"].double()[sel] * DEG, a["sigmas"].double()[sel] * DEG)
         t = rr["torsion"]["all"]
+        # TorchRef >= 0.8 adds C-beta dihedrals (N-C-CA-CB, C-N-CA-CB) to the 'all' group. They hold the CB tilt the
+        # chiral volume cannot see: stereochemistry, not conformation, so they get their own full-weight term below
+        # instead of the down-weighted (and switchable) torsion term meant for side-chain rotamers.
+        cb = rr["torsion"].get("cbeta") or {}
+        cb_rows = {tuple(r) for r in cb["indices"].tolist()} if cb.get("indices") is not None else set()
         if t["indices"] is not None and len(t["indices"]):
             ti = t["indices"].long()
             tref, tsig, tper = t["references"].double(), t["sigmas"].double(), t["periods"].long()
             # dictionaries (e.g. grade2) contain torsions with period 0 or sigma 0: unusable, would give NaN
             sel = keep(ti) & drop_bad(ti) & (tper > 0) & (tsig > 0) & torch.isfinite(tref)
+            if cb_rows:
+                sel &= torch.tensor([tuple(r) not in cb_rows for r in ti.tolist()], dtype=torch.bool)
             self.terms["torsion"] = (ti[sel], tref[sel], tsig[sel], tper[sel])
+        if cb_rows:
+            ci = cb["indices"].long()
+            sel = keep(ci) & drop_bad(ci)
+            self.terms["cbeta"] = (ci[sel], cb["references"].double()[sel] * DEG, cb["sigmas"].double()[sel] * DEG)
         if "omega" in rr["torsion"].keys():
             oi = rr["torsion"]["omega"]["indices"].long()
             sel = keep(oi) & drop_bad(oi)
@@ -463,6 +484,11 @@ class RSRJob:
             dev = ang - tref * DEG
             dev = torch.atan2(torch.sin(per * dev), torch.cos(per * dev)) / per
             e["torsion"] = 0.2 * (0.5 * (dev / (tsig * DEG)) ** 2).sum()
+        if "cbeta" in self.terms and len(self.terms["cbeta"][0]):
+            ci, cref, csig = self.terms["cbeta"]
+            ang = _dihedral(xyz, ci)
+            dev = torch.atan2(torch.sin(ang - cref), torch.cos(ang - cref))
+            e["cbeta"] = (0.5 * (dev / csig) ** 2).sum()
         if "omega" in self.terms and len(self.terms["omega"][0]):
             oi, oref = self.terms["omega"]
             ang = _dihedral(xyz, oi)
@@ -566,7 +592,8 @@ class RSRJob:
                     time.sleep(0.01)
         finally:
             self.running = False
-        tot, parts = self.energy(parts=True)
+        with torch.no_grad():
+            tot, parts = self.energy(parts=True)
         self.status = {"energy": float(tot), "terms": {k: float(v) for k, v in parts.items()},
                        **self.geometry_stats(), "steps": it}
         return self.status
