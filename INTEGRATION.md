@@ -132,3 +132,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev` (merged below).
 - 2026-11-30 — merged the map-blur README follow-up (f98e892).
 - 2026-11-30 — recorded the fast-contour details (11) and the Metal scaler-target warning (open question on 5).
+- 2026-11-30 — 11 (fast contour): contours the blurred grid the user sees, σ relative to it (HEWL 2mFo-DFc at 1.5 σ: as read 7608 points, B +80 6344, B −20 7147, back to 0 identical). Waiting for the user's go, then commit + merge dev.
