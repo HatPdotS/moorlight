@@ -278,11 +278,7 @@ function setMolecule(data) {
   mol.residues = buildResidues(data);
   setDisplayFields(mol, data.display ?? { visible: data.visible });
   rebuildMolGeometry(data.id);
-  // drop labels pointing at atoms that no longer exist
-  for (const [k, div] of S.labels) {
-    const [mid, idx] = k.split(":").map(Number);
-    if (mid === data.id && idx >= data.atoms.length) { div.remove(); S.labels.delete(k); }
-  }
+  forgetAtoms(data.id, data.atoms.length);   // e.g. after deleting atoms, or a molecule id reused after a restart
   renderMolList();
   redraw();
 }
@@ -313,9 +309,28 @@ function renderUndo() {
   $("#btn-redo").disabled = !r;
 }
 
+// Forget the clicked atom, selection, labels and distances that point at atoms of molecule molId at index n or above
+// (n = 0: the molecule is gone). They are kept as (molecule id, atom index), so a stale one would label the wrong atom
+// or, for the clicked atom, make every view update to the server throw.
+function forgetAtoms(molId, n) {
+  const gone = (p) => p && p.mol === molId && p.idx >= n;
+  if (gone(S.clicked)) S.clicked = null;
+  S.selection = S.selection.filter((p) => !gone(p));
+  for (const [k, div] of S.labels) {
+    const [mol, idx] = k.split(":").map(Number);
+    if (gone({ mol, idx })) { div.remove(); S.labels.delete(k); }
+  }
+  S.distances = S.distances.filter((d) => {
+    if (!gone(d.a) && !gone(d.b)) return true;
+    d.div.remove(); overlay.remove(d.line);
+    return false;
+  });
+}
+
 function removeMolecule(id) {
   const mol = S.mols.get(id);
   if (!mol) return;
+  forgetAtoms(id, 0);
   world.remove(mol.group);
   S.mols.delete(id);
   if (S.activeMol === id) S.activeMol = S.mols.keys().next().value ?? null;
@@ -596,7 +611,8 @@ function stickMeshes(mol, id, keep, lone, cartoon = null) {
 }
 
 function atomLabel(molId, i) {
-  const a = S.mols.get(molId).data.atoms[i];
+  const a = S.mols.get(molId)?.data.atoms[i];
+  if (!a) return null;          // the atom no longer exists (never let the view update to the server throw)
   return `${a[0]}/${a[1]}${a[2]} ${a[3]} ${a[4]}${a[5] ? ":" + a[5] : ""}`;
 }
 function atomInfo(molId, i) {
