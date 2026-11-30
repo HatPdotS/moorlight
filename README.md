@@ -56,8 +56,10 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   Each peak carries its rank among all peaks of that sign in the cell ("15th of 560 above 3.5σ").
 - **Tours.** A tour is a list of stops, each a saved view (centre, rotation, zoom, slab, visible molecules and maps with their
   levels, labels and distances) plus a short text. Claude builds one with `tour_add` and `tour_save`. You can step through it
-  with ◀ ▶ in the Display tab, and share it as a JSON file: `tour_load` opens the models and maps it needs. Single views can
-  be saved with `save_view` / `restore_view`.
+  with ◀ ▶ in the Display tab. A saved tour is a session manifest (see below) that opens on its first stop: share the file,
+  or write it next to the data on a cluster (`tour_save path=host:/…`), and opening it (*Open…*, `tour_load`,
+  `load_session`, the command line) opens the models and maps that are not open yet. Older tour files still open.
+  Single views can be saved with `save_view` / `restore_view`.
 - **Publication figures without scripting.** Click the atoms that matter (they get labels), press *Figure…* and *Make
   figure*. *Preview* in the toolbar shows the view as the figure will look (white, figure look, placed labels;
   maps stay mesh and become surfaces in the figure). The *figure look* (on by default, for the render only) draws the main chain of stick models as cartoon and only
@@ -78,6 +80,41 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
 - **Claude tab.** A chat running headless Claude Code with every viewer command as a tool. Each message carries your current view (visible maps and levels, centre, selected atoms), so "this map" means what you're looking at. Claude can take screenshots of the view. The *shell* box lets it run commands such as TorchRef refinements; it's off by default.
 
 Press `?` in the viewer for keys and mouse controls.
+
+## Sessions: process on a cluster, look locally
+
+A session manifest (`*.moorlight.json`) says what to open and how to show it: models with names, colours and
+visibility; maps with their columns (`F*W` weights such as `dF*W_InVa`), kind, name, contour level (in σ, or absolute
+as in Coot), radius and visibility; restraint dictionaries; the view; tour stops; and the data for reciprocal-space
+refinement. Paths in it are relative to the manifest, so a pipeline on a cluster writes one next to its results and
+it opens locally or over SSH the same way:
+
+```bash
+moorlight cluster:/data/.../run1/session.moorlight.json     # files fetched over SSH as needed
+moorlight cmd load_session path=run1/session.moorlight.json replace=true
+moorlight cmd save_session path=cluster:/data/.../run1/review.moorlight.json   # the current state, written back
+```
+
+Writing one needs only the standard library (Python >= 3.6), so it runs in any cluster environment:
+
+```python
+from moorlight.manifest import Manifest
+m = Manifest("ligand site", folder="/data/.../run1")
+m.model("model.pdb", name="dark model")
+m.map("maps/difference_map.mtz", f="dF*W_InVa", phi="PHDELWT", kind="diff",
+      name="45 ps: observed", level_abs=0.004, visible=True, radius=14)
+m.refinement(data="dark.mtz", columns="F,SIGF")       # only if reciprocal-space refinement should use these data
+m.view(center=(12.0, 4.5, -8.2))
+m.write("session.moorlight.json")
+```
+
+A script can add tour stops too (`m.stop("site 1", "text", center=(…), maps=["45 ps: observed"])`: the maps and
+models named are shown there, the manifest's others hidden); the manifest then opens on the first stop. Or write the
+JSON directly; [moorlight/manifest.py](moorlight/manifest.py) lists every field. *Open…* opens
+manifests like any file, Moorlight tour files open the same way, and a file that cannot be read is reported while the
+rest loads. An MTZ holding several observed data sets (dark and light in a difference file) is never picked for
+reciprocal-space refinement on its own; name the data and columns in the manifest or with `set_refinement_options
+data= columns=`.
 
 ## Remote data over SSH
 

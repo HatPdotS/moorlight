@@ -1194,7 +1194,7 @@ $("#figure-form").onsubmit = async (e) => {
 // ------------------------------------------------------------- Open dialog: local folders and remote ones over SSH
 const OPEN = { loc: "local", path: null, parent: null, entries: [], shown: [], sel: -1, busy: false, remotes: [], last: {} };
 try { OPEN.last = JSON.parse(localStorage.getItem("moorlight.open") || "{}"); } catch { OPEN.last = {}; }
-const OPENABLE = new Set(["folder", "model", "cif", "mtz", "map", "tour"]);
+const OPENABLE = new Set(["folder", "model", "cif", "mtz", "map", "session"]);
 const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 async function api(name, args = {}) {      // like cmd, but errors stay in the dialog instead of the status line

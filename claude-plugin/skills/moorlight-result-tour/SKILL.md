@@ -66,7 +66,8 @@ with one clear statement. The user drives the pace.
 4. **Report in a few lines:** a small table (atoms × maps/conformers, σ), what it means chemically, how the two data sets compare, and what is
    uncertain. State the sign convention of the map you show (for light-minus-dark maps: green = density gained in the light state, red = density lost).
 5. **Record the stop** with `tour_add name=… text=…` (one to three sentences: what to look at and the key number). At the end,
-   `tour_save path=…` writes a tour file that the user and co-reviewers can step through with ◀ ▶ without an agent (`tour_load`).
+   `tour_save path=…` writes a tour file (a session manifest opening on the first stop; next to the data on a cluster with
+   `path=host:/…`) that the user and co-reviewers open and step through with ◀ ▶ without an agent (`tour_load` / Open…).
 6. **Stop and ask** whether to continue. Offer the next stop by name. Do not run the whole tour unprompted.
 
 ## Turning the tour into figures

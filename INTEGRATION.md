@@ -31,12 +31,27 @@ Rules:
 | 3 | Reciprocal-space zone refinement (TorchRef full loss, only zone xyz optimised), Update phases | `exp/reciprocal-refine` (2c7bda1) | in `dev` | – |
 | 4 | Reciprocal / Real space switch in the toolbar (`space=`) | `exp/space-switch` (db6e4c4) | in `dev` | – |
 | 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
-| 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`) and pinned observed data (`set_refinement_options data= columns=`) | `exp/session-manifest` (from `exp/gpu-device`), uncommitted in the main checkout `/Users/peter/Desktop/moorlight` | in progress (session "Moorlight clone and extension (fork)") | – |
+| 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (15cac32, f7bf740; rebuilt with neutral examples) | in `dev` (d00dc44) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
-| 8 | Input controls (viewer UI: `app.js`, `index.html`, `style.css`) | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress (third fork, `local_7d7f243e`); must merge the current `dev` first: it touches the toolbar files the space switch changed | – |
+| 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
+| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (from `dev` 34c86f4), worktree `.claude/worktrees/map-blur` | in progress, uncommitted (session `local_bdfdf109`); test viewer on 8801 | – |
 
-Sessions and their places: the main checkout belongs to the session-manifest work; every other feature gets its own
+Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
+
+**Running a worktree's own code.** The `.venv` in the main checkout installs Moorlight in editable mode from the main
+checkout, and `.claude/launch.json` there starts that copy. A viewer started that way (or with plain `moorlight`) from a
+worktree runs the main checkout's code, not the worktree's. To run the worktree's code, put it first on the path and
+pick a free port (8799 and 8800 belong to viewers the user is working in; never restart those without asking):
+
+```bash
+PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
+```
+
+The `moorlight-blur` entry in the main checkout's `.claude/launch.json` is a working template for the browser pane: `/usr/bin/env PYTHONPATH=<worktree> <venv python> -P -m moorlight --no-browser --port <port> …`.
+
+Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd` and the MCP tools follow; pass
+`--url http://127.0.0.1:<port>/` to `moorlight cmd` to reach a particular one.
 
 ## What each feature adds (the surface to keep consistent)
 
@@ -77,9 +92,10 @@ worktree under `.claude/worktrees/`; the integration session works in `.claude/w
 
 ## Open questions
 
-- **Tours vs session manifests.** `tour_save` already writes the open files and views; `save_session` writes a
-  manifest. Two formats describe "what is open". Proposal: a tour file is a manifest with `tour.stops`, written by one
-  function.
+- **Tours vs session manifests:** decided, one format (6, commit 4680999): `tour_save` writes a session manifest with
+  `tour.stops`, `tour_load` and `load_session` are one path, old tour files still open.
+- **Remote folders.** Saving to `host:/path` (models, sessions, tours) needs the remote folder to exist: the SSH helper
+  has no `mkdir`. Fine for now; add one if saving into new folders on a cluster becomes common.
 - **Which MTZ is "the data".** Reciprocal space takes the first loaded MTZ with F/SIGF or I/SIGI. Difference-map MTZs
   from TorchRef also carry `Fo_dark/SIGFo_dark`, so *Reciprocal* lights up against the dark data. Being addressed in
   6: `set_refinement_options data= columns=` and a manifest's `refinement.data/columns` pin it, and a file with several
@@ -87,6 +103,7 @@ worktree under `.claude/worktrees/`; the integration session works in `.claude/w
 - **Performance on large models.** Every evaluation computes F_calc for the whole model (17k atoms: ~0.12 s on Metal,
   ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
   zone; that is a TorchRef change.
+- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
 - **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
 
 ## Log
@@ -100,3 +117,7 @@ worktree under `.claude/worktrees/`; the integration session works in `.claude/w
 - 2026-11-30 — integrated 3, 4 and 5 into `dev` (merges dbace08, c79f1ba, f5bb31a); `tools/smoke.py` added; `dev` 9/9
   on HEWL (Metal).
 - 2026-11-30 — integrated 7 (fix-molecule-checkbox, PR #7) into `dev`; one-line conflict with the SSH tooltip, both kept.
+- 2026-11-30 — reviewed 6 (exp/session-manifest 1951a15, incl. the observed-data column fix): smoke 10/10; held for neutral examples (README, manifest.py named the unpublished project). Tours vs manifests: the manifest session proposes one format (tour_save writes a manifest with tour.stops; tour_load an alias of load_session); waiting for the user.
+- 2026-11-30 — recorded 8 (input controls, front end only) and how to run a worktree's own viewer: a preview started from a worktree had picked up the main checkout's launch.json and code.
+- 2026-11-30 — reviewed 4680999 (tours are session manifests; user chose one format): smoke 11/11 with a new tour round-trip check, `dev` 10/10 with it; no code uses `tour_save`'s return value, both result-tour skills identical. Still held for the neutral examples.
+- 2026-11-30 — integrated 6 (exp/session-manifest 15cac32 + f7bf740, rebuilt so the project paths never enter history): merge d00dc44, smoke 11/11 on the branch and on `dev`, `dev` viewer loads with no console errors (spare port 8811, `server.json` restored). Removed the `wip/snapshot-*` branch and the check worktree; no branch contains the project names. Recorded 9 (map blur).
