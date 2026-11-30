@@ -1,0 +1,123 @@
+"""Headless smoke check for integration: drive a Session through the features this checkout has.
+
+    python tools/smoke.py MODEL MTZ [--workdir DIR]
+
+MODEL and MTZ may be local paths or host:/path. The MTZ needs map coefficients and, for the reciprocal-space checks,
+observed data (F/SIGF or I/SIGI). Features are detected from the command table, so the same script runs on every
+branch: checks for a feature that is not there are skipped. Exit status 1 if any check fails.
+
+Not part of upstream PRs (it lives on the fork's integration branch, see INTEGRATION.md).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tempfile
+import time
+import traceback
+
+os.environ.setdefault("TORCHREF_DEVICE", "cpu")
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+RESULTS = []
+
+
+def check(name, fn, *, needs=()):
+    from moorlight.session import COMMANDS
+    missing = [c for c in needs if c not in COMMANDS and not hasattr(Session, c)]
+    if missing:
+        RESULTS.append((name, "skip", f"no {', '.join(missing)}"))
+        return None
+    t0 = time.time()
+    try:
+        out = fn()
+        RESULTS.append((name, "ok", f"{time.time() - t0:.1f} s" + (f" · {out}" if out else "")))
+        return out
+    except Exception as e:
+        RESULTS.append((name, "FAIL", f"{type(e).__name__}: {e}"))
+        traceback.print_exc()
+        return None
+
+
+def has_param(cmd, param):
+    from moorlight.session import COMMANDS
+    return cmd in COMMANDS and param in COMMANDS[cmd]["params"]
+
+
+def main():
+    global Session
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model")
+    ap.add_argument("mtz")
+    ap.add_argument("--workdir", default=None)
+    a = ap.parse_args()
+    import moorlight
+    from moorlight.session import Session, COMMANDS
+    work = a.workdir or tempfile.mkdtemp(prefix="moorlight_smoke_")
+    print(f"moorlight from {os.path.dirname(moorlight.__file__)}; {len(COMMANDS)} commands; workdir {work}")
+    s = Session(workdir=work)
+    s.say = lambda t: print("  log:", t[:160])
+    m = check("load model", lambda: s.load_model(a.model)["atoms"])
+    check("load mtz", lambda: len(s.load_mtz(a.mtz)))
+    if m is None:
+        return report()
+    mol = s.mol()
+    ch, r0 = mol.keys[0][0], mol.keys[0][1]
+    settings = check("refinement settings", lambda: {k: v for k, v in s.rsr_settings().items()
+                                                     if k in ("space", "device", "data", "data_columns")})
+    if has_param("set_refinement_options", "space"):
+        check("refine, real space", lambda: s.refine(chain=ch, start=r0 + 10, end=r0 + 11, accept=True, space="real")
+              .get("bond_rmsd"))
+        check("space switch", lambda: (s.set_refinement_options(space="real")["space"],
+                                       s.set_refinement_options(space="reciprocal")["space"]))
+    else:
+        check("refine (default space)", lambda: s.refine(chain=ch, start=r0 + 10, end=r0 + 11, accept=True).get("bond_rmsd"))
+    recip = settings and settings.get("space") == "reciprocal"
+    if recip:
+        check("refine, reciprocal space", lambda: {k: round(v, 4) for k, v in
+                                                   s.refine(chain=ch, start=r0 + 20, end=r0 + 21, accept=True).items()
+                                                   if k in ("r_work", "r_free")})
+        check("update phases", lambda: round(s.update_phases()["r_free"], 4), needs=("update_phases",))
+
+        def live():
+            s.refine(chain=ch, start=r0 + 30, end=r0 + 30)
+            job = s.rsr
+            time.sleep(0.5)
+            mi = int(job.moving_mol[0])
+            x0 = mol.xyz[mi].copy()
+            s.pull(mi, (x0 + [0.8, 0, 0]).tolist())
+            time.sleep(3)
+            moved = float(((job.moving_coords()[0] - x0) ** 2).sum() ** 0.5)
+            s.pull(mi, None)
+            s.reject_refinement()
+            assert moved > 0.2, f"pulled atom moved only {moved:.2f} Å"
+            return f"pulled atom followed {moved:.2f} Å"
+        check("live refinement with a pull, reject", live)
+    check("browse work folder", lambda: len(s.browse(work)["entries"]), needs=("browse",))
+    if "save_session" in COMMANDS and "load_session" in COMMANDS:
+        def roundtrip():
+            p = os.path.join(work, "smoke.moorlight.json")
+            s.save_session(p, title="smoke")
+            n_mol, n_map = len(s.molecules), len(s.maps)
+            r = s.load_session(p, replace=True)
+            assert len(s.molecules) == n_mol and len(s.maps) == n_map, (n_mol, n_map, len(s.molecules), len(s.maps))
+            return f"{len(r['models'])} models, {len(r['maps'])} maps"
+        check("save and reopen session manifest", roundtrip)
+    return report()
+
+
+def report():
+    print()
+    width = max(len(n) for n, _, _ in RESULTS)
+    for name, status, detail in RESULTS:
+        print(f"{status:4s}  {name:{width}s}  {detail}")
+    fails = [r for r in RESULTS if r[1] == "FAIL"]
+    print(f"\n{len(RESULTS) - len(fails)} of {len(RESULTS)} passed or skipped" + (f", {len(fails)} FAILED" if fails else ""))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)          # gemmi's bindings print leak warnings at normal interpreter exit
