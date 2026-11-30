@@ -833,7 +833,8 @@ function startRSR(m) {
   const mol = S.mols.get(m.mol);
   S.rsr = { mol: m.mol, idx: m.idx, set: new Set(m.idx), full: Float32Array.from(mol.xyz), xyz: true, obj: null };
   $("#refine-banner").classList.remove("hidden");
-  $("#refine-text").textContent = `Refining ${m.idx.length} atoms${m.altloc ? " (alt " + m.altloc + ")" : ""} – drag atoms to pull`;
+  $("#refine-text").textContent = `Refining ${m.idx.length} atoms${m.altloc ? " (alt " + m.altloc + ")" : ""}` +
+    `${m.space === "reciprocal" ? " in reciprocal space" : " (real-space fit)"} – drag atoms to pull`;
   drawRSR();
 }
 function rsrCoords(m) {
@@ -854,8 +855,9 @@ function drawRSR() {
 }
 function rsrStatus(m) {
   if (!S.rsr) return;
-  $("#refine-text").textContent = `Refining ${S.rsr.idx.length} atoms · bonds ${m.bond_rmsd?.toFixed(3)} Å · ` +
-    `angles ${m.angle_rmsd_deg?.toFixed(1)}°` +
+  $("#refine-text").textContent = `Refining ${S.rsr.idx.length} atoms · ` +
+    (m.r_work != null ? `R ${m.r_work.toFixed(4)} (${m.r_work_start.toFixed(4)}) · Rfree ${m.r_free.toFixed(4)} (${m.r_free_start.toFixed(4)}) · ` : "") +
+    `bonds ${m.bond_rmsd?.toFixed(3)} Å · angles ${m.angle_rmsd_deg?.toFixed(1)}°` +
     (m.mean_density_sigma != null ? ` · density ${m.mean_density_sigma.toFixed(2)}σ` : "") +
     (m.diff_cc != null ? ` · Δ CC ${m.diff_cc.toFixed(2)}` : "");
 }
@@ -1366,6 +1368,15 @@ $("#open-add-ok").onclick = async () => {
 };
 $("#open-add").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("#open-add-ok").click(); });
 $("#btn-accept").onclick = () => cmd("accept_refinement");
+$("#btn-phases").onclick = async () => {
+  const b = $("#btn-phases");
+  b.disabled = true;
+  status("Updating phases from the model…");
+  try {
+    const r = await cmd("update_phases");
+    status(`Phases updated: R ${r.r_work.toFixed(4)}, Rfree ${r.r_free.toFixed(4)} · ${r.maps.join(", ")}`);
+  } catch (e) { /* cmd shows the error */ } finally { b.disabled = false; }
+};
 $("#btn-reject").onclick = () => cmd("reject_refinement");
 $("#btn-help").onclick = () => $("#help").classList.remove("hidden");
 $("#help").onclick = () => $("#help").classList.add("hidden");
@@ -1379,6 +1390,11 @@ $("#rsr-nonbonded").onchange = (e) => cmd("set_refinement_options", { nonbonded:
 
 function setRsrSettings(st) {
   S.rsrSettings = st;
+  $("#rsr-space").textContent = st.space === "reciprocal"
+    ? `Reciprocal space: TorchRef ML against ${st.data} (${st.data_columns}); only the zone's coordinates move`
+    : st.target !== "map" ? "Real-space fit (difference target)"
+    : "Real-space fit to the R map (no observed data loaded: open an MTZ with F/SIGF for reciprocal space)";
+  $("#btn-phases").disabled = st.space !== "reciprocal" && !st.data;
   $("#rsr-target").value = st.target;
   $("#rsr-weight").value = st.weight;
   $("#rsr-diff-weight").value = st.diff_weight;

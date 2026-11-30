@@ -1,0 +1,260 @@
+"""Reciprocal-space refinement of a zone with TorchRef: coordinates only, against the observed data.
+
+The whole model goes into a TorchRef ``LBFGSRefinement`` (ML target against F/SIGF of the data MTZ, with TorchRef's
+own geometry restraints). ADPs and occupancies are frozen; the xyz refinable mask is set to the zone, so only the
+zone's atoms move while every atom contributes to F_calc. Unlike the real-space fit (rsr.py) nothing is fitted to a
+fixed map: the phases follow the model at every step.
+
+``RecipEngine`` holds one TorchRef refinement per molecule and data set and is reused while the molecule's atoms,
+occupancies and B-factors stay the same (only coordinates are copied in), so a refinement starts in a fraction of a
+second after the first one. ``RecipJob`` has the interface of ``rsr.RSRJob`` (live steps, pulls, accept/reject).
+
+Optimisers: while an atom is dragged the target moves with every mouse event, so Adam takes one bounded step per
+gradient (~60 ms on CPU for a small protein, smooth to follow); with nothing pulled, L-BFGS settles the zone (about
+3x faster to converge than Adam). Both minimise the same loss; only the optimiser changes.
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+import threading
+import time
+
+import gemmi
+import numpy as np
+import torch
+
+_lock = threading.RLock()        # one TorchRef refinement at a time
+PULL_K = 2000.0                  # pull spring constant (per Å²) against the ML + geometry loss
+ADAM_LR = 0.05                   # Å per step while an atom is dragged
+
+
+def data_columns(path):
+    """What TorchRef can refine against in an MTZ: 'F/SIGF', 'I/SIGI' (labels) or None (map coefficients only)."""
+    try:
+        mtz = gemmi.read_mtz_file(path, with_data=False)
+    except Exception:
+        return None
+    cols = list(mtz.columns)
+    for i, c in enumerate(cols):
+        if c.type in ("F", "J") and i + 1 < len(cols) and cols[i + 1].type == "Q":
+            return f"{c.label}/{cols[i + 1].label}"
+    return None
+
+
+def _signature(mol):
+    """Atoms, occupancies and B-factors of a molecule: a refinement built for one signature fits only that."""
+    occ = np.round([i[6] for i in mol.info], 3)
+    b = np.round([i[7] for i in mol.info], 2)
+    return hash((tuple(mol.keys), occ.tobytes(), b.tobytes()))
+
+
+class RecipEngine:
+    """A TorchRef LBFGSRefinement of one molecule against one data set, coordinates only."""
+
+    def __init__(self, mol, data_path, cif_paths=()):
+        os.environ.setdefault("TORCHREF_DEVICE", "cpu")
+        from torchref.refinement.lbfgs_refinement import LBFGSRefinement
+
+        self.mol_id, self.data_path, self.cifs = mol.id, data_path, tuple(cif_paths)
+        self.sig = _signature(mol)
+        t0 = time.time()
+        fd, tmp = tempfile.mkstemp(suffix=".pdb", prefix="moorlight_recip_")
+        os.close(fd)
+        try:
+            mol.write(tmp)
+            with _lock:
+                kw = dict(data_file=data_path, pdb=tmp, device=torch.device("cpu"), adp_mode="preserve")
+                if self.cifs:
+                    kw["cif"] = list(self.cifs)
+                self.r = LBFGSRefinement(**kw)
+        finally:
+            os.unlink(tmp)
+        m = self.r.model
+        for p in ("adp", "u", "occupancy"):
+            m.freeze(p)
+        cols = m.ctx.topology.columns()
+        keys = [(str(c), int(n), str(ic or "").strip(), str(nm), str(al or "").strip())
+                for c, n, ic, nm, al in zip(cols["chain"], cols["resseq"], cols["icode"], cols["name"], cols["altloc"])]
+        lut = {k: i for i, k in enumerate(mol.keys)}
+        self.tr_to_mol = np.array([lut.get(k, -1) for k in keys])
+        if (self.tr_to_mol < 0).any():
+            missing = [keys[i] for i in np.flatnonzero(self.tr_to_mol < 0)[:3]]
+            raise RuntimeError(f"TorchRef atoms not found in the model, e.g. {missing}")
+        self.mol_to_tr = {int(j): i for i, j in enumerate(self.tr_to_mol)}
+        self.n = len(keys)
+        self.build_time = time.time() - t0
+        self.reflections = int(self.r.reflection_data.hkl.shape[0]) if hasattr(self.r, "reflection_data") else None
+
+    def fits(self, mol, data_path, cif_paths):
+        return (mol.id == self.mol_id and data_path == self.data_path and tuple(cif_paths) == self.cifs
+                and _signature(mol) == self.sig)
+
+    def sync(self, mol):
+        """Copy the molecule's current coordinates into the TorchRef model (all atoms)."""
+        m = self.r.model
+        xyz = torch.tensor(mol.xyz[self.tr_to_mol], dtype=m.xyz().dtype)
+        m.xyz.update_refinable_mask(torch.ones(self.n, dtype=torch.bool))
+        m.xyz.set(xyz, torch.ones(self.n, dtype=torch.bool))
+
+    def rfactors(self):
+        with _lock, torch.no_grad():
+            rw, rf = self.r.get_rfactor()
+        return float(rw), float(rf)
+
+    def write_map_coefficients(self, path):
+        """2mFo-DFc (FWT/PHWT) and mFo-DFc (DELFWT/PHDELWT) from the current model, after rescaling."""
+        with _lock:
+            self.r.refine_scaler()
+            self.r.write_out_mtz(path)
+        return path
+
+
+class RecipJob:
+    """A live zone refinement in reciprocal space (interface of rsr.RSRJob)."""
+
+    space = "reciprocal"
+
+    def __init__(self, engine: RecipEngine, mol, moving_idx, *, altloc=None, on_update=None):
+        self.engine, self.mol, self.on_update = engine, mol, on_update
+        self.pulls: dict[int, np.ndarray] = {}
+        self.lock = threading.Lock()
+        self.running = False
+        self.done = False
+        self.status = {}
+        self.pull_k = PULL_K
+        moving_idx = [i for i in moving_idx if mol.keys[i] not in mol.fixed]
+        if altloc:
+            moving_idx = [i for i in moving_idx if mol.keys[i][4] in ("", altloc)]
+        if not moving_idx:
+            raise ValueError("no movable atoms (all fixed?)")
+        self.altloc = altloc or ""
+        t0 = time.time()
+        engine.sync(mol)
+        self.moving_mol = np.array(sorted(moving_idx))
+        self.mol_to_moving = {int(j): k for k, j in enumerate(self.moving_mol)}
+        self.moving_tr = torch.tensor([engine.mol_to_tr[int(i)] for i in self.moving_mol], dtype=torch.long)
+        m = engine.r.model
+        mask = torch.zeros(engine.n, dtype=torch.bool)
+        mask[self.moving_tr] = True
+        with _lock:
+            m.xyz.update_refinable_mask(mask)
+            engine.r.refine_scaler()
+            self.state = engine.r.complete_loss_state()       # TorchRef's full, persistent loss
+            self.state.register_target("pull", self._pull_loss, probe=False)
+            self.state.refresh_loss_leaves()                  # the refinable xyz set changed
+        self.start_xyz = m.xyz().detach()[self.moving_tr].clone()
+        self._pull_version = 0
+        self._opt, self._opt_mode, self._opt_version = None, None, -1
+        self.r0 = engine.rfactors()
+        self.build_time = time.time() - t0 + engine.build_time
+        engine.build_time = 0.0          # paid once
+
+    # ------------------------------------------------------------- loss
+    def _pull_loss(self):
+        with self.lock:
+            pulls = dict(self.pulls)
+        xyz = self.engine.r.model.xyz()
+        if not pulls:
+            return xyz.sum() * 0.0
+        idx = torch.tensor([self.engine.mol_to_tr[i] for i in pulls], dtype=torch.long)
+        tgt = torch.tensor(np.array(list(pulls.values())), dtype=xyz.dtype)
+        return self.pull_k * ((xyz[idx] - tgt) ** 2).sum()
+
+    def set_pull(self, mol_idx, target):
+        if mol_idx not in self.mol_to_moving:
+            return False
+        with self.lock:
+            if target is None:
+                self.pulls.pop(mol_idx, None)
+            else:
+                self.pulls[mol_idx] = np.asarray(target, dtype=float)
+            self._pull_version += 1
+        return True
+
+    # ------------------------------------------------------------- optimisation
+    def step(self):
+        mode = "adam" if self.pulls else "lbfgs"
+        # Adam keeps its moments for the whole drag; L-BFGS starts with fresh curvature whenever the target changed
+        if self._opt is None or mode != self._opt_mode or (mode == "lbfgs" and self._opt_version != self._pull_version):
+            params = self.engine.r.model.parameters_of_types(("xyz",))
+            if mode == "adam":
+                self._opt = torch.optim.Adam(params, lr=ADAM_LR)
+            else:
+                self._opt = torch.optim.LBFGS(params, lr=1.0, max_iter=5, history_size=20, line_search_fn="strong_wolfe")
+            self._opt_mode, self._opt_version = mode, self._pull_version
+        with _lock:
+            loss = self.state.step(self._opt, context="moorlight.recip")
+        return float(loss.detach()) if loss is not None else float("nan")
+
+    def run(self, max_steps=200, until_converged=True):
+        self.running = True
+        it, prev = 0, self.moving_coords()
+        try:
+            while self.running and it < max_steps:
+                it += 1
+                self.step()
+                cur = self.moving_coords()
+                moved = float(np.abs(cur - prev).max()) if len(cur) else 0.0
+                prev = cur
+                pulled = bool(self.pulls)
+                if self.on_update:
+                    self.on_update(self)
+                if until_converged and not pulled and moved < 0.002:
+                    break
+                if pulled:
+                    time.sleep(0.01)
+        finally:
+            self.running = False
+        rw, rf = self.engine.rfactors()
+        with torch.no_grad():
+            parts = self.state.get_group_totals()
+        self.status = {"space": "reciprocal", "r_work": rw, "r_free": rf, "r_work_start": self.r0[0],
+                       "r_free_start": self.r0[1], "terms": {k: float(v) for k, v in parts.items()},
+                       **self.geometry_stats(), "steps": it}
+        return self.status
+
+    def moving_coords(self):
+        return self.engine.r.model.xyz().detach()[self.moving_tr].numpy().copy()
+
+    def geometry_stats(self):
+        """Bond and angle deviations of the restraints that touch moving atoms, and the largest shift."""
+        out = {}
+        with torch.no_grad():
+            xyz = self.engine.r.model.xyz().detach().double()
+            moving = torch.zeros(self.engine.n, dtype=torch.bool)
+            moving[self.moving_tr] = True
+            rr = self.engine.r.model.restraints.restraints
+            b = rr.get("bond", {}).get("all")
+            if b is not None and len(b["indices"]):
+                bi = b["indices"].long()
+                sel = moving[bi].any(1)
+                if sel.any():
+                    d = (xyz[bi[sel, 0]] - xyz[bi[sel, 1]]).norm(dim=1)
+                    dev = d - b["references"].double()[sel]
+                    out["bond_rmsd"] = float(dev.pow(2).mean().sqrt())
+                    out["bond_max_z"] = float((dev / b["sigmas"].double()[sel]).abs().max())
+            a = rr.get("angle", {}).get("all")
+            if a is not None and len(a["indices"]):
+                ai = a["indices"].long()
+                sel = moving[ai].any(1)
+                if sel.any():
+                    v1 = xyz[ai[sel, 0]] - xyz[ai[sel, 1]]
+                    v2 = xyz[ai[sel, 2]] - xyz[ai[sel, 1]]
+                    cos = (v1 * v2).sum(1) / (v1.norm(dim=1) * v2.norm(dim=1))
+                    ang = torch.rad2deg(torch.acos(cos.clamp(-1, 1)))
+                    out["angle_rmsd_deg"] = float((ang - a["references"].double()[sel]).pow(2).mean().sqrt())
+            out["max_shift"] = float((xyz[self.moving_tr] - self.start_xyz.double()).norm(dim=1).max())
+        return out
+
+    def apply(self):
+        """Write the refined coordinates into the molecule (caller checkpoints first)."""
+        mol = self.mol
+        new = {mol.keys[mi]: p for mi, p in zip(self.moving_mol, self.moving_coords())}
+        for ch in mol.st[0]:
+            for res in ch:
+                for at in res:
+                    p = new.get(mol.atom_key(ch, res, at))
+                    if p is not None:
+                        at.pos = gemmi.Position(*map(float, p))
+        mol.rebuild()

@@ -1,6 +1,6 @@
 ---
 name: moorlight
-description: Install, open and drive Moorlight, a Coot 0.9-style crystallographic model viewer with TorchRef real-space refinement, inside the Claude Code session's built-in browser. Use when the user wants to look at a model with its maps (PDB/mmCIF + MTZ or CCP4 maps, TorchRef or phenix refinement output, difference maps), open "Moorlight" or "Coot", inspect density, compare data sets, or do real-space refinement and model building.
+description: Install, open and drive Moorlight, a Coot 0.9-style crystallographic model viewer with TorchRef zone refinement in reciprocal space, inside the Claude Code session's built-in browser. Use when the user wants to look at a model with its maps (PDB/mmCIF + MTZ or CCP4 maps, TorchRef or phenix refinement output, difference maps), open "Moorlight" or "Coot", inspect density, compare data sets, or do refinement and model building.
 ---
 
 # Moorlight in the built-in browser
@@ -72,7 +72,9 @@ What the commands cover:
 - **Display for figures:** `show_zone`, `set_molecule style=cartoon`, `show_hbonds`, `show_distance style=hbond`.
 - **Figures:** `figure_preview` (the user sees the figure look in the viewer), `figure` (current view at journal size, nested map surfaces, carved, SVG labels, legend draft, optional
   PyMOL script), `figure_tour` (one per tour stop).
-- **Building and refinement:** `refine` (map, difference-map or both targets), `accept_refinement` / `reject_refinement`,
+- **Building and refinement:** `refine` (reciprocal space against the observed data when an MTZ with F/SIGF is
+  loaded, only the zone moving; otherwise a real-space fit; difference-map target), `update_phases` (maps from the
+  current model), `accept_refinement` / `reject_refinement`,
   `fix_atoms`, `add_altconf`, `rotamers` / `set_rotamer`, `mutate`, `flip_peptide`, `add_water`, `add_ion`, `find_waters`,
   `add_ligand`, `add_residue`, `renumber`, `delete`, `set_occupancy`, `set_bfactor`, `undo` / `redo`, `save_model`.
 - **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour can be stepped
