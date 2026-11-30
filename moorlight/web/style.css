@@ -173,27 +173,48 @@ body.preview #labels { display: none; }
 #input-choice button:last-child { border-radius: 0 4px 4px 0; }
 #input-choice button[aria-pressed="true"] { background: #4a3f12; border-color: var(--accent); color: #fff; position: relative; }
 
-/* menu bar (File, Build, Refine, Figure) and the quick bar of pinned tools */
-#menubar { display: flex; gap: 1px; align-items: center; }
-.menu { position: relative; }
-.menu-title { background: transparent; border-color: transparent; }
-.menu-title:hover, .menu.open .menu-title { background: var(--panel2); border-color: var(--border); }
-.menu.has-active .menu-title { color: var(--accent); border-color: var(--accent); }
-.menu-pop { display: none; position: absolute; top: calc(100% + 2px); left: 0; z-index: 30; min-width: 230px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
-.menu.open .menu-pop { display: flex; flex-direction: column; }
-.menu-pop button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: transparent;
-  border: 1px solid transparent; padding: 4px 6px; }
-.menu-pop button:hover:not(:disabled) { background: var(--panel2); border-color: var(--border); }
-.menu-pop button.active { background: #4a3f12; border-color: var(--accent); color: #fff; }
-.menu-pop button[aria-pressed="true"]::before { content: "✓"; color: var(--accent); }
-.menu-pop .lbl { flex: 1; }
-.menu-pop kbd { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
-.menu-pop .pin { color: var(--muted); padding: 0 3px; border-radius: 3px; cursor: pointer; }
-.menu-pop .pin:hover { color: var(--accent); background: #2e3138; }
-.menu-pop .pin.on { color: var(--accent); }
-.menu-sec { font-size: 11px; color: var(--muted); padding: 6px 6px 2px; border-top: 1px solid var(--border); margin-top: 3px; }
-.menu-sep { border-top: 1px solid var(--border); margin: 3px 0; }
-#quickbar { display: flex; gap: 3px; align-items: center; padding-left: 6px; margin-left: 4px; border-left: 1px solid var(--border); }
-#quickbar:empty { display: none; }
-#toolbar .flex-gap { flex: 1; }
+/* Office-style ribbon: a top row (quick access, tabs, help, panel toggle) and the selected tab's tools in a band of
+   captioned groups below it. Collapsed (double-click a tab), only the top row shows; a tab then opens its band over the
+   view until a tool is used or you click elsewhere. */
+#toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0; position: relative; z-index: 25; }
+#topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 6px 0; }
+#topbar .flex-gap { flex: 1; }
+#qat { display: flex; align-items: center; gap: 3px; padding: 0 8px 0 2px; margin-right: 4px; border-right: 1px solid var(--border); }
+#qat > button { min-width: 28px; }
+#quickbar { display: flex; flex-wrap: wrap; gap: 3px; }
+#qat button { padding: 2px 7px; font-size: 12px; }
+#ribbon-tabs { display: flex; gap: 2px; align-self: flex-end; }
+#ribbon-tabs button { border-radius: 5px 5px 0 0; border-bottom-color: transparent; background: transparent; padding: 4px 12px; }
+#ribbon-tabs button[aria-selected="true"] { background: var(--panel2); border-color: var(--border); border-bottom-color: var(--panel2);
+  position: relative; top: 1px; }
+#ribbon-tabs button.has-active { color: var(--accent); }
+#ribbon { background: var(--panel2); border-top: 1px solid var(--border); padding: 5px 4px 2px; display: flex; min-height: 50px; }
+#toolbar.collapsed #ribbon { display: none; }
+#toolbar.collapsed.peek #ribbon { display: flex; position: absolute; left: 0; right: 0; top: 100%;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45); border-bottom: 1px solid var(--border); }
+#toolbar.collapsed #ribbon-tabs button[aria-selected="true"] { background: transparent; border-color: transparent; top: 0; }
+#toolbar.collapsed.peek #ribbon-tabs button[aria-selected="true"] { background: var(--panel2); border-color: var(--border); top: 1px; }
+.rpanel { display: flex; flex-wrap: wrap; align-items: stretch; row-gap: 4px; }
+.rpanel[hidden] { display: none; }
+.rgroup { display: flex; flex-direction: column; align-items: center; padding: 0 9px; border-right: 1px solid var(--border); }
+.rgroup:last-child { border-right: none; }
+.rg-btns { display: flex; gap: 3px; align-items: center; flex: 1; }
+.rg-cap { font-size: 10.5px; color: var(--muted); margin-top: 3px; letter-spacing: .02em; }
+#ribbon button kbd { font: 10px ui-monospace, Menlo, monospace; color: var(--muted); margin-left: 5px; }
+#ribbon button.active kbd { color: #e8dcae; }
+#ribbon button[aria-pressed="true"]:not(#space-recip):not(#space-real) { border-color: var(--accent); color: var(--accent); }
+#qa-menu { position: absolute; z-index: 40; background: var(--panel); border: 1px solid var(--border); border-radius: 5px;
+  padding: 3px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#qa-menu button { background: transparent; border-color: transparent; white-space: nowrap; }
+#qa-menu button:hover { background: var(--panel2); border-color: var(--border); }
+/* narrow windows: tighter ribbon groups so a tab's band stays one row; on phones the band scrolls sideways */
+@media (max-width: 900px) {
+  #ribbon button { padding: 3px 6px; font-size: 12px; }
+  .rgroup { padding: 0 6px; }
+  #ribbon button kbd { margin-left: 3px; }
+}
+@media (max-width: 640px) {
+  .rpanel { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  #topbar .brand { display: none; }
+}
+#ribbon button, #qat button, #ribbon-tabs button { white-space: nowrap; }

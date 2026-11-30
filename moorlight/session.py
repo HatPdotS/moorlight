@@ -41,6 +41,7 @@ ATOM_SPEC = ("atom spec: 'A/85 CA', 'A/85 LYS CA:B' (altloc B), '2#A/85 SG' (mol
 MAPS = {"maps": ("array", "map ids (default: the visible maps)")}
 UI_FILE = os.path.expanduser("~/.moorlight/ui.json")      # viewer preferences of this user (all data, all viewers)
 DEFAULT_QUICK_TOOLS = ["refine_triple", "refine_zone", "rotamers", "flip", "btn-water"]
+RIBBON_TABS = ("file", "build", "refine", "figure")
 
 
 def parse_atom_spec(spec):
@@ -219,9 +220,42 @@ class Session:
         q = self._ui().get("quick_tools")
         return q if isinstance(q, list) else list(DEFAULT_QUICK_TOOLS)
 
-    @command("Set the quick bar: the tools shown as buttons next to the menus (in the viewer, ☆ in a menu pins a tool and "
-             "a right-click on a quick-bar button removes it). Kept for this user in ~/.moorlight/ui.json, so every "
-             "viewer shows the same quick bar. Without tools: back to the default.",
+    def ui_prefs(self):
+        """What the viewer's toolbar needs from the per-user settings (in /api/state as `ui`)."""
+        ui = self._ui()
+        return {"quick_tools": self.quick_tools(), "ribbon_collapsed": bool(ui.get("ribbon_collapsed", False)),
+                "ribbon_tab": ui.get("ribbon_tab") if ui.get("ribbon_tab") in RIBBON_TABS else "refine"}
+
+    def _set_ui(self, **kv):
+        ui = self._ui()
+        ui.update(kv)
+        os.makedirs(os.path.dirname(UI_FILE), exist_ok=True)
+        tmp = UI_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(ui, fh, indent=1)
+        os.replace(tmp, UI_FILE)
+        self.broadcast({"type": "ui", **kv})
+
+    @command("Set the viewer's ribbon: which tab is shown and whether the ribbon is collapsed to its tab row (in the viewer: "
+             "click a tab; double-click a tab to collapse or expand). Kept for this user in ~/.moorlight/ui.json, so every "
+             "viewer opens the same way.",
+             {"tab": ("string", "file | build | refine | figure"), "collapsed": ("boolean", "only the tab row is shown")},
+             view_only=True)
+    def set_ribbon(self, tab=None, collapsed=None):
+        kv = {}
+        if tab is not None:
+            if tab not in RIBBON_TABS:
+                raise ValueError(f"tab must be one of {', '.join(RIBBON_TABS)}")
+            kv["ribbon_tab"] = tab
+        if collapsed is not None:
+            kv["ribbon_collapsed"] = bool(collapsed)
+        if kv:
+            self._set_ui(**kv)
+        return self.ui_prefs()
+
+    @command("Set the quick access row: the tools shown as buttons next to undo / redo above the ribbon (in the viewer, "
+             "right-click a ribbon button to add it, right-click a quick button to remove it). Kept for this user in "
+             "~/.moorlight/ui.json, so every viewer shows the same row. Without tools: back to the default.",
              {"tools": ("array", "tool keys in order: a tool name such as 'refine_triple', 'rotamers', 'flip', "
                                  "'distance', or a button such as 'btn-water', 'btn-phases', 'btn-figure'")},
              view_only=True)
@@ -234,14 +268,7 @@ class Session:
                 not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", t) for t in tools):
             raise ValueError("tools: a list of up to 24 tool keys such as 'refine_triple' or 'btn-water'")
         tools = list(dict.fromkeys(tools))
-        ui = self._ui()
-        ui["quick_tools"] = tools
-        os.makedirs(os.path.dirname(UI_FILE), exist_ok=True)
-        tmp = UI_FILE + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(ui, fh, indent=1)
-        os.replace(tmp, UI_FILE)
-        self.broadcast({"type": "ui", "quick_tools": tools})
+        self._set_ui(quick_tools=tools)
         return tools
 
     def _path(self, p):

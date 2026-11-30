@@ -4,11 +4,13 @@
 
 - **Delete one thing after another:** the Delete tool stays on after a deletion, like Fix atoms and Distance, until Esc
   or Delete again; Shift-click deletes an atom, Alt-click a side chain, Undo restores.
-- **Menu bar and quick bar:** the toolbar's 27 buttons become the menus *File*, *Build* (with *Add*: water, ion,
-  ligand), *Refine* and *Figure*, each item with its key; the menu holding the active tool is lit. A quick bar next to
-  the menus holds the tools you pin (☆ in a menu; right-click removes), kept per user in `~/.moorlight/ui.json` and the
-  same in every viewer (`set_quick_tools`; default: refine triple, refine zone, rotamers, pepflip, water). *File >
-  Save session…* writes a session manifest. The space switch, undo, redo, help and the panel toggle stay visible.
+- **Ribbon and quick access:** the toolbar's 27 buttons become an Office-style ribbon: tabs *File*, *Build*, *Refine*
+  and *Figure* whose tools are shown as buttons in captioned groups (Residue, Chain, Add; Space, Refine, Restraints,
+  Maps; Measure, Figure), each with its key; the tab holding the active tool is lit. Double-click a tab to collapse the
+  ribbon to its tab row (a tab then opens its tools over the view). A quick access row with undo, redo and the tools
+  added by right-clicking a ribbon button, kept per user in `~/.moorlight/ui.json` with the last tab and the collapsed
+  state (`set_quick_tools`, `set_ribbon`; default quick tools: refine triple, refine zone, rotamers, pepflip, water).
+  *File > Save session…* writes a session manifest. Narrow windows get tighter groups; on phones the band scrolls.
 - **Side panel toggle:** a » / « button at the right end of the toolbar (key `\`) hides the side panel or brings it back.
   The panel is always a column on the right (the layout that stacked it under the view in windows up to 800 px is
   gone); it starts hidden in portrait windows (taller than wide) and shown in landscape ones. A choice made with the
