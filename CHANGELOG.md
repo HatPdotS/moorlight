@@ -64,7 +64,7 @@
   script with the same view, levels and carving. Colour-blind-safe palette (`palette=cvd`).
 - Figure labels placed automatically off the atoms (avoiding labels, atoms and edges), paper-style text, leader lines.
 - **Mouse, trackpad and touch controls:** the viewer tells the input from what is used (wheel notches vs two-finger
-  scrolling, touch) and switches between the Coot-style mouse controls and the controls of shared pages: on a trackpad
+  scrolling or click-dragging, touch) and switches between the Coot-style mouse controls and the controls of shared pages: on a trackpad
   two-finger scroll sets the level in proportion to the scroll instead of 0.1 σ per event, pinch zooms, two-finger
   click-drag pans; on a touch screen one finger rotates, two fingers pinch and pan, tap clicks, double-tap centres.
   The help (`?`) shows the controls in use and can fix the choice.
