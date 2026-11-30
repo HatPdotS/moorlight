@@ -15,6 +15,7 @@ import threading
 import webbrowser
 
 os.environ.setdefault("TORCHREF_DEVICE", "cpu")
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")   # Metal: ops it lacks (lstsq) run on the CPU
 
 
 def _free_port(preferred, wait=5.0):
@@ -60,9 +61,13 @@ def main():
     ap.add_argument("--allow-bash", action="store_true",
                     help="let the built-in Claude chat run shell commands (e.g. TorchRef) without asking")
     ap.add_argument("--model", default=None, help="Claude model for the built-in chat")
+    ap.add_argument("--device", default=None, help="device for reciprocal-space refinement: auto (default: CUDA, then "
+                                                   "Metal, then CPU), cpu, mps or cuda")
     ap.add_argument("--install-skill", nargs="?", const="~/.claude/skills", metavar="DIR",
                     help="copy the bundled Claude Code skills (result tours) into DIR (default ~/.claude/skills) and exit")
     a = ap.parse_args()
+    if a.device:
+        os.environ["MOORLIGHT_DEVICE"] = a.device
     if a.install_skill:
         import shutil
         src = os.path.join(os.path.dirname(__file__), "skills")
