@@ -128,4 +128,5 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — reviewed 9 (exp/map-blur 2ceee15): merges cleanly onto `dev` 881edfc, smoke 11/11, but a blur is lost through save_session / load_session (B=60 reopens as 0). Held for that follow-up; added the round trip to `tools/smoke.py` (runs when `blur_map` exists).
 - 2026-11-30 — integrated 9 (exp/map-blur 19a0851, with the manifest follow-up: `b_blur` saved and reapplied): merge d1497a7, smoke 12/12 incl. the blur round trip; front end identical to the branch's viewer-checked commit. Tour stops restore display only and do not carry B (fine for now).
 - 2026-11-30 — integrated 10 (fix-manifest-active): `active` on a model entry was lost unless last (reported by the dev-viewer session), and reopening a manifest that names remote-cache files by their local path loaded them again (found while reproducing). New smoke check fails before, passes after; `dev` 13/13.
-- 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev`, to merge when its session reports.
+- 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev` (merged below).
+- 2026-11-30 — merged the map-blur README follow-up (f98e892).
