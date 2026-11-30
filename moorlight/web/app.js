@@ -1368,6 +1368,8 @@ $("#open-add-ok").onclick = async () => {
 };
 $("#open-add").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("#open-add-ok").click(); });
 $("#btn-accept").onclick = () => cmd("accept_refinement");
+$("#space-recip").onclick = () => cmd("set_refinement_options", { space: "reciprocal" });
+$("#space-real").onclick = () => cmd("set_refinement_options", { space: "real" });
 $("#btn-phases").onclick = async () => {
   const b = $("#btn-phases");
   b.disabled = true;
@@ -1392,9 +1394,18 @@ function setRsrSettings(st) {
   S.rsrSettings = st;
   $("#rsr-space").textContent = st.space === "reciprocal"
     ? `Reciprocal space: TorchRef ML against ${st.data} (${st.data_columns}); only the zone's coordinates move`
-    : st.target !== "map" ? "Real-space fit (difference target)"
-    : "Real-space fit to the R map (no observed data loaded: open an MTZ with F/SIGF for reciprocal space)";
-  $("#btn-phases").disabled = st.space !== "reciprocal" && !st.data;
+    : st.target !== "map" ? "Real space: fit to the difference map (the difference target is real space only)"
+    : st.reciprocal_available ? "Real space: fit to the R map (Reciprocal would refine against " + st.data + ")"
+    : "Real space: fit to the R map (no observed data loaded: open an MTZ with F/SIGF for reciprocal space)";
+  const recip = $("#space-recip");
+  recip.disabled = !st.reciprocal_available;
+  recip.title = st.reciprocal_available
+    ? `Refine in reciprocal space: TorchRef's full loss against ${st.data} (${st.data_columns}), only the zone's coordinates move`
+    : st.target !== "map" ? "Reciprocal space needs the map target (the difference target is real space only)"
+    : "Reciprocal space needs observed data: open an MTZ with F/SIGF or I/SIGI";
+  recip.setAttribute("aria-pressed", String(st.space === "reciprocal"));
+  $("#space-real").setAttribute("aria-pressed", String(st.space === "real"));
+  $("#btn-phases").disabled = !st.data;
   $("#rsr-target").value = st.target;
   $("#rsr-weight").value = st.weight;
   $("#rsr-diff-weight").value = st.diff_weight;
