@@ -39,6 +39,8 @@ MOL = {"mol": ("integer", "molecule id (default: active molecule)")}
 ATOM_SPEC = ("atom spec: 'A/85 CA', 'A/85 LYS CA:B' (altloc B), '2#A/85 SG' (molecule 2), 'A/85' (residue centroid), "
              "or {chain, resseq, atom, altloc, mol}")
 MAPS = {"maps": ("array", "map ids (default: the visible maps)")}
+UI_FILE = os.path.expanduser("~/.moorlight/ui.json")      # viewer preferences of this user (all data, all viewers)
+DEFAULT_QUICK_TOOLS = ["refine_triple", "refine_zone", "rotamers", "flip", "btn-water"]
 
 
 def parse_atom_spec(spec):
@@ -204,6 +206,43 @@ class Session:
         d = self.figure_folder()
         self.broadcast({"type": "figure_dir", "dir": d})
         return {"figure_dir": d}
+
+    # ------------------------------------------------------------ viewer preferences (per user)
+    def _ui(self):
+        try:
+            with open(UI_FILE) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
+
+    def quick_tools(self):
+        q = self._ui().get("quick_tools")
+        return q if isinstance(q, list) else list(DEFAULT_QUICK_TOOLS)
+
+    @command("Set the quick bar: the tools shown as buttons next to the menus (in the viewer, ☆ in a menu pins a tool and "
+             "a right-click on a quick-bar button removes it). Kept for this user in ~/.moorlight/ui.json, so every "
+             "viewer shows the same quick bar. Without tools: back to the default.",
+             {"tools": ("array", "tool keys in order: a tool name such as 'refine_triple', 'rotamers', 'flip', "
+                                 "'distance', or a button such as 'btn-water', 'btn-phases', 'btn-figure'")},
+             view_only=True)
+    def set_quick_tools(self, tools=None):
+        if tools is None:
+            tools = list(DEFAULT_QUICK_TOOLS)
+        if isinstance(tools, str):
+            tools = [t.strip() for t in tools.split(",") if t.strip()]
+        if not isinstance(tools, list) or len(tools) > 24 or \
+                not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", t) for t in tools):
+            raise ValueError("tools: a list of up to 24 tool keys such as 'refine_triple' or 'btn-water'")
+        tools = list(dict.fromkeys(tools))
+        ui = self._ui()
+        ui["quick_tools"] = tools
+        os.makedirs(os.path.dirname(UI_FILE), exist_ok=True)
+        tmp = UI_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(ui, fh, indent=1)
+        os.replace(tmp, UI_FILE)
+        self.broadcast({"type": "ui", "quick_tools": tools})
+        return tools
 
     def _path(self, p):
         p = os.path.expanduser(p)
