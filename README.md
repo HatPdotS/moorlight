@@ -85,7 +85,7 @@ Press `?` in the viewer for keys and mouse controls.
 
 A session manifest (`*.moorlight.json`) says what to open and how to show it: models with names, colours and
 visibility; maps with their columns (`F*W` weights such as `dF*W_InVa`), kind, name, contour level (in σ, or absolute
-as in Coot), radius and visibility; restraint dictionaries; the view; tour stops; and the data for reciprocal-space
+as in Coot), radius, visibility and blur / sharpening B (`b_blur`); restraint dictionaries; the view; tour stops; and the data for reciprocal-space
 refinement. Paths in it are relative to the manifest, so a pipeline on a cluster writes one next to its results and
 it opens locally or over SSH the same way:
 
