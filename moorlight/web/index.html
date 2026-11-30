@@ -200,15 +200,39 @@
   </form>
 </div>
 <div id="help" class="hidden">
-  <h2>Mouse &amp; keys (Coot 0.9 style)</h2>
+  <h2>Controls &amp; keys</h2>
+  <div id="input-choice" class="row" role="group" aria-label="Controls for">
+    <span class="hint">Controls for</span>
+    <button data-input="auto" aria-pressed="true" title="Told from what you use: a wheel notch, two-finger scrolling, a touch">Auto</button><button data-input="mouse" aria-pressed="false">Mouse</button><button data-input="trackpad" aria-pressed="false">Trackpad</button><button data-input="touch" aria-pressed="false">Touch</button>
+  </div>
   <table>
+    <tbody data-input="mouse">
     <tr><td>Left drag</td><td>rotate</td></tr>
-    <tr><td>Ctrl + left drag / middle drag</td><td>translate</td></tr>
+    <tr><td>Ctrl/⌘ + left drag / middle drag</td><td>translate</td></tr>
     <tr><td>Right drag (vertical)</td><td>zoom</td></tr>
-    <tr><td>Scroll</td><td>contour level of the ● map (Shift: 5× faster)</td></tr>
+    <tr><td>Scroll</td><td>contour level of the ● map, 0.1 σ a notch (Shift: 0.5 σ)</td></tr>
+    <tr><td>Ctrl + scroll</td><td>zoom</td></tr>
     <tr><td>Middle click / double-click atom</td><td>centre on atom</td></tr>
     <tr><td>Left click atom</td><td>label / select atom</td></tr>
     <tr><td>Drag an atom while refining</td><td>pull it</td></tr>
+    </tbody>
+    <tbody data-input="trackpad" class="hidden">
+    <tr><td>Click and drag</td><td>rotate</td></tr>
+    <tr><td>Two-finger click and drag / ⌘ + drag</td><td>translate</td></tr>
+    <tr><td>Pinch</td><td>zoom</td></tr>
+    <tr><td>Two-finger scroll</td><td>contour level of the ● map, in proportion to the scroll (Shift: 3× faster)</td></tr>
+    <tr><td>Double-click atom</td><td>centre on atom</td></tr>
+    <tr><td>Click atom</td><td>label / select atom</td></tr>
+    <tr><td>Drag an atom while refining</td><td>pull it</td></tr>
+    </tbody>
+    <tbody data-input="touch" class="hidden">
+    <tr><td>One finger</td><td>rotate</td></tr>
+    <tr><td>Two fingers</td><td>pinch to zoom, move to translate</td></tr>
+    <tr><td>Tap atom</td><td>label / select atom (or the tool's click)</td></tr>
+    <tr><td>Double-tap atom</td><td>centre on atom</td></tr>
+    <tr><td>Drag an atom while refining</td><td>pull it</td></tr>
+    </tbody>
+    <tbody>
     <tr><td>Space / Shift-Space</td><td>next / previous residue</td></tr>
     <tr><td>Ctrl-G or G</td><td>go to residue</td></tr>
     <tr><td>+ / -</td><td>contour level up / down</td></tr>
@@ -224,6 +248,7 @@
     <tr><td>C</td><td>toggle centre cross</td></tr>
     <tr><td>L</td><td>clear labels</td></tr>
     <tr><td>?</td><td>this help</td></tr>
+    </tbody>
   </table>
   <p class="hint">Click anywhere to close.</p>
 </div>

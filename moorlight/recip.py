@@ -19,10 +19,12 @@ Metal the few operations PyTorch lacks there (lstsq in the scaler set-up) run on
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 import threading
 import time
+import warnings
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")    # before torch: ops Metal lacks run on the CPU
 
@@ -82,6 +84,28 @@ def pick_device(pref=None):
     return torch.device(pref)
 
 
+@contextlib.contextmanager
+def _torchref_default_device(device):
+    """TorchRef's default device set to `device` while TorchRef objects are built, then restored.
+
+    Moorlight pins TorchRef's default to the CPU (TORCHREF_DEVICE=cpu) for the real-space path. A few TorchRef targets
+    take no device argument (the scaler regularisers in the loss state) and record the default, so on Metal the loss
+    state warned that they were on the CPU (their values were computed on the device all the same). The real-space
+    path builds its TorchRef objects under rsr's lock, so it never sees the changed default."""
+    import torchref.config as C
+    from .rsr import _torchref_lock
+    with _torchref_lock:
+        old = C.device.current
+        try:
+            if device != old:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", message=".*MPS does not support float64.*")
+                    C.device.current = device
+            yield
+        finally:
+            C.device.current = old
+
+
 def _signature(mol):
     """Atoms, occupancies and B-factors of a molecule: a refinement built for one signature fits only that."""
     occ = np.round([i[6] for i in mol.info], 3)
@@ -114,7 +138,9 @@ class RecipEngine:
                 kw["cif"] = list(self.cifs)
             with _lock:
                 try:
-                    self.r = LBFGSRefinement(device=self.device, **kw)
+                    with _torchref_default_device(self.device):
+                        self.r = LBFGSRefinement(device=self.device, **kw)
+                        self.r.loss_state           # built now, so its targets are made on this device
                 except (NotImplementedError, RuntimeError) as e:
                     if self.device.type == "cpu":
                         raise

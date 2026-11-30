@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 import struct
 import json
 
@@ -398,9 +399,7 @@ class XMap:
         return self.grid.interpolate_value(gemmi.Position(*xyz))
 
     def mesh(self, center, radius=None, level_sigma=None):
-        """Marching-cubes contour(s) around center. Returns list of (sign, verts f32, edges u32)."""
-        from skimage.measure import marching_cubes
-
+        """Chicken-wire contour(s) around center (see chicken_wire). Returns list of (sign, verts f32, edges u32)."""
         radius = radius or self.radius
         level_sigma = self.level_sigma if level_sigma is None else level_sigma
         arr, origin, step = self.box(center, radius)
@@ -413,13 +412,8 @@ class XMap:
             if a.max() < lev or a.min() > lev:
                 out.append((sign, np.zeros((0, 3), np.float32), np.zeros((0,), np.uint32)))
                 continue
-            verts, faces, _, _ = marching_cubes(a, lev, allow_degenerate=False)
-            verts = (verts * step + origin).astype(np.float32)
-            # Coot-style chicken wire: draw triangle edges, de-duplicated.
-            e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-            e.sort(axis=1)
-            e = np.unique(e, axis=0).astype(np.uint32).ravel()
-            out.append((sign, verts, e))
+            verts, e = chicken_wire(a, lev)
+            out.append((sign, (verts * step + origin).astype(np.float32), e))
         return out
 
     def peaks(self, sigma=3.0, negative=False):
@@ -439,6 +433,99 @@ class XMap:
             res.append(((pos.x, pos.y, pos.z), float((a[u, v, w] - self.mean * (-1 if negative else 1)) / self.rms)))
         res.sort(key=lambda p: -p[1])
         return res
+
+
+_CONTOUR_DEVICE = None
+
+
+def contour_device():
+    """Device for chicken-wire contouring: MOORLIGHT_CONTOUR_DEVICE (cpu / mps / cuda), else CUDA if there is one, else
+    the CPU (torch, multi-threaded). Metal is not the default: for one map box the CPU is as fast once the copies to and
+    from the GPU are counted (see chicken_wire)."""
+    global _CONTOUR_DEVICE
+    if _CONTOUR_DEVICE is None:
+        import torch
+        pref = os.environ.get("MOORLIGHT_CONTOUR_DEVICE", "auto").lower()
+        if pref == "auto":
+            pref = "cuda" if torch.cuda.is_available() else "cpu"
+        _CONTOUR_DEVICE = torch.device(pref)
+    return _CONTOUR_DEVICE
+
+
+def chicken_wire(arr, level, device=None):
+    """Coot's chicken wire: the contour lines of arr at `level` on the grid planes in all three orientations
+    (marching squares on every grid face).
+
+    The vertices are where the map crosses the level along grid edges (linear interpolation), the same points marching
+    cubes puts its vertices on; the lines are the triangle edges that lie on grid faces, without the diagonals inside
+    the cubes. Each vertex is numbered from its grid edge, so no sorting or de-duplication is needed and everything is
+    elementwise tensor work (torch: multi-threaded on the CPU, or on a GPU). Ambiguous faces (all four edges crossed)
+    are split by the asymptotic decider, as in marching cubes (Lewiner).
+
+    Returns (verts float32 (n, 3) in grid units [i, j, k], edges uint32 (2m,) vertex index pairs)."""
+    import torch
+
+    dev = device or contour_device()
+    v = torch.as_tensor(np.ascontiguousarray(arr, dtype=np.float32)).to(dev) - float(level)   # crossing at 0
+    shape = v.shape
+    stride = (shape[1] * shape[2], shape[2], 1)
+    vf = v.reshape(-1)
+    above = v > 0
+    xf, ids, verts, off = [], [], [], 0
+    for a in range(3):
+        # x[p]: the grid edge from voxel p along axis a is crossed (False on the last layer, where there is no edge)
+        x = torch.zeros_like(above)
+        lo = [slice(None)] * 3
+        hi = [slice(None)] * 3
+        lo[a], hi[a] = slice(0, -1), slice(1, None)
+        x[tuple(lo)] = above[tuple(lo)] != above[tuple(hi)]
+        x = x.reshape(-1)
+        q = torch.nonzero(x).squeeze(1)                  # flat index of each crossed edge's first voxel
+        v0, v1 = vf[q], vf[q + stride[a]]
+        p = torch.stack([q // stride[0], (q // stride[1]) % shape[1], q % shape[2]], 1).to(torch.float32)
+        p[:, a] += v0 / (v0 - v1)
+        xf.append(x)
+        ids.append(torch.cumsum(x.to(torch.int32), 0) + (off - 1))   # vertex number of the edge starting at p
+        verts.append(p)
+        off += len(q)
+    segs = []
+    for a, b in ((0, 1), (0, 2), (1, 2)):                # faces spanned by axes a and b, at voxel p
+        xa3, xb3 = xf[a].reshape(shape), xf[b].reshape(shape)
+
+        def view(t, da, db):
+            s = [slice(None)] * 3
+            s[a] = slice(da, shape[a] - 1 + da)
+            s[b] = slice(db, shape[b] - 1 + db)
+            return t[tuple(s)]
+        # face edges: E0 = a-edge at p, E1 = b-edge at p+e_a, E2 = a-edge at p+e_b, E3 = b-edge at p
+        cut = view(xa3, 0, 0) | view(xb3, 1, 0) | view(xa3, 0, 1) | view(xb3, 0, 0)
+        c = torch.nonzero(cut)                           # faces the contour passes through
+        if not len(c):
+            continue
+        q = c[:, 0] * stride[0] + c[:, 1] * stride[1] + c[:, 2] * stride[2]
+        sa, sb = stride[a], stride[b]
+        qe = (q, q + sa, q + sb, q)
+        f = [xf[a][qe[0]], xf[b][qe[1]], xf[a][qe[2]], xf[b][qe[3]]]
+        e = [ids[a][qe[0]], ids[b][qe[1]], ids[a][qe[2]], ids[b][qe[3]]]
+        n = f[0].to(torch.int8) + f[1] + f[2] + f[3]
+        two = n == 2                                     # one line between the two crossed edges
+        first = torch.where(f[0], e[0], torch.where(f[1], e[1], e[2]))
+        second = torch.where(f[3], e[3], torch.where(f[2], e[2], e[1]))
+        segs.append(torch.stack([first[two], second[two]], 1))
+        four = n == 4
+        if bool(four.any()):                             # saddle: which diagonal pair of corners is joined
+            q4 = q[four]
+            c00, c10, c01, c11 = vf[q4], vf[q4 + sa], vf[q4 + sb], vf[q4 + sa + sb]
+            den = c00 + c11 - c10 - c01
+            safe = torch.where(den != 0, den, torch.ones_like(den))
+            saddle = torch.where(den != 0, (c00 * c11 - c10 * c01) / safe, (c00 + c11 + c10 + c01) / 4)
+            join00 = (saddle > 0) == (c00 > 0)           # c00 and c11 connected: cut off corners c10 and c01
+            e4 = [t[four] for t in e]
+            segs.append(torch.stack([e4[0], torch.where(join00, e4[1], e4[3])], 1))
+            segs.append(torch.stack([torch.where(join00, e4[2], e4[1]), torch.where(join00, e4[3], e4[2])], 1))
+    verts_t = torch.cat(verts) if verts else torch.zeros((0, 3))
+    segs_t = torch.cat(segs) if segs else torch.zeros((0, 2), dtype=torch.int32)
+    return verts_t.cpu().numpy(), segs_t.cpu().numpy().astype(np.uint32).ravel()
 
 
 def _rms_estimate(mtz, f, d_min=None):

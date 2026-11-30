@@ -2,6 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
+- **Faster map contours:** the chicken wire is now contoured directly as lines on the grid planes (marching squares in
+  three orientations, as Coot draws it) with vectorised torch code, instead of marching cubes followed by a
+  de-duplication of triangle edges that dominated the time. Same crossing points, about a third fewer lines: the
+  diagonals inside the grid cubes are gone, so the wire now looks like Coot's (lines on grid planes). A 0.9 Å
+  difference map with a 14 Å radius: 2.0 s -> 0.13 s per recentre; HEWL at 1.8 Å: 80 -> 6 ms. The viewer asks for
+  all visible maps at once. `MOORLIGHT_CONTOUR_DEVICE` (cpu / mps / cuda) picks the device; the CPU is the default
+  (Metal is slower for one box).
 - **Blur / sharpen maps:** a **B** button on each map opens a row with a B field and *Apply* (or Enter); hidden by
   default, the button shows the B while one is applied. B is capped at +1000 Å² and at the larger of −300 Å² and a
   10⁶-fold boost at the data's resolution (map info `b_limits`); values outside are set to the limit. `blur_map map_id= b=`:
@@ -43,6 +50,11 @@
   text, settings JSON and a draft legend. `figure_tour` makes one figure per tour stop; `pymol=true` writes a PyMOL
   script with the same view, levels and carving. Colour-blind-safe palette (`palette=cvd`).
 - Figure labels placed automatically off the atoms (avoiding labels, atoms and edges), paper-style text, leader lines.
+- **Mouse, trackpad and touch controls:** the viewer tells the input from what is used (wheel notches vs two-finger
+  scrolling, touch) and switches between the Coot-style mouse controls and the controls of shared pages: on a trackpad
+  two-finger scroll sets the level in proportion to the scroll instead of 0.1 σ per event, pinch zooms, two-finger
+  click-drag pans; on a touch screen one finger rotates, two fingers pinch and pan, tap clicks, double-tap centres.
+  The help (`?`) shows the controls in use and can fix the choice.
 - `cartoon` molecule style (main chain as a tube, side chains from Cα); metal coordination drawn as dashes.
 - `show_distance style=hbond` and `show_hbonds`; `show_zone` draws only residues near given atoms.
 - Lighter density surfaces in figures (opacities 0.12, 0.2, 0.32: at most 0.52 where all three overlap); `opacity`

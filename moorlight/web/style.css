@@ -162,3 +162,12 @@ body.preview #labels { display: none; }
 .mapitem .blur button { padding: 0 6px; line-height: 17px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .mapitem .blur input[type=number] { width: 4.6em; text-align: right; font-variant-numeric: tabular-nums; padding: 1px 3px; }
 .mapitem .blur.on input { border-color: var(--accent); }
+
+/* input: touch gestures go to the view, not to page scrolling or zoom; the help's "Controls for" choice */
+#viewport canvas { touch-action: none; }
+#input-choice { margin: 0 0 8px; gap: 0; }
+#input-choice .hint { margin-right: 8px; }
+#input-choice button { border-radius: 0; margin-left: -1px; }
+#input-choice button:nth-child(2) { border-radius: 4px 0 0 4px; margin-left: 0; }
+#input-choice button:last-child { border-radius: 0 4px 4px 0; }
+#input-choice button[aria-pressed="true"] { background: #4a3f12; border-color: var(--accent); color: #fff; position: relative; }

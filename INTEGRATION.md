@@ -33,10 +33,14 @@ Rules:
 | 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
 | 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (15cac32, f7bf740; rebuilt with neutral examples) | in `dev` (d00dc44) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
-| 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
+| 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (4a17ff1, 12c8808, 090ea11) | in `dev` (5615564) | – |
 | 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (2ceee15, 19a0851) | in `dev` (d1497a7) | – |
 | 10 | Fix: session manifests keep the `active` model and reuse files already open (matched by local path or origin) | `fix-manifest-active` (f56c9a9, from `dev`) | in `dev` (597e9ef) | – |
-| 11 | Faster contouring on fine maps (`maps.py`) | `exp/fast-contour` (from `dev` d1497a7), worktree `.claude/worktrees/fast-contour` | in progress, uncommitted (probably session `local_7cd57ad5`) | – |
+| 11 | Faster contouring: `chicken_wire()` (marching squares on grid planes, vectorised torch, CPU by default, `MOORLIGHT_CONTOUR_DEVICE`) replaces marching cubes + `np.unique` in `XMap.mesh()` (figures keep marching cubes); the viewer fetches all visible maps at once; 10 fine maps 4.3 s → 0.74 s | `exp/fast-contour` (1eaa325, 0a22174) | in `dev` (13a9fa0) | – |
+| 12 | Fix: reciprocal engine builds TorchRef's loss targets on its own device (no CPU/Metal mismatch warnings; results unchanged) | `fix-metal-scaler` (from `dev`) | in `dev` | – |
+| 13 | Side panel toggle: the panel is always the column on the right (the old stacking below 800 px is gone, no drawer); shown in landscape, hidden in portrait (`orientation` media query, re-applied when it changes); » / « at the right end of the toolbar and the `\` key override it, remembered per browser and orientation (`moorlight.sidePanel.landscape` / `.portrait`); `#side` at most 70 % of the width; web only | `exp/sidebar-toggle` (from `dev` 9887464), worktree `.claude/worktrees/sidebar-toggle`, test viewer 8806 | reworked to the user's requirement, uncommitted; waits for the user's go | – |
+| 14 | Blur controls redesign: per map a *B* button opens a B field with *Apply*; the server sends the allowed range (`b_limits`) | `exp/blur-panel` (from `dev` 62dcf87), worktree `.claude/worktrees/blur-panel`, test viewer 8804 | in progress, uncommitted (the map-blur session); consistency done: one B range everywhere (via `b_limits`), `load_session` reports clamped B as `notes`; waits for the user's go, then merges `dev` | – |
+| 15 | Trackpad scroll changes the map level 1.5× faster (`TRACKPAD_LEVEL_RATE` 0.0007 → 0.00105); mouse wheel unchanged | `exp/scroll-speed` (edb842a, from `dev` 24989de) | in `dev` (dbc9b48) | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -47,7 +51,7 @@ worktree runs the main checkout's code, not the worktree's. To run the worktree'
 pick a free port (8799 and 8800 belong to viewers the user is working in; never restart those without asking):
 
 ```bash
-PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
+PYTHONPATH=$PWD <main checkout>/.venv/bin/python -P -m moorlight --no-browser --port 8810 MODEL MTZ
 ```
 
 A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
@@ -107,7 +111,8 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - **Performance on large models.** Every evaluation computes F_calc for the whole model (17k atoms: ~0.12 s on Metal,
   ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
   zone; that is a TorchRef change.
-- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
+- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (a side session offered to).
+- **TorchRef: scaler targets ignore the refinement's device.** `ScalerURegularizationTarget` and `ScalerLogScaleTrendTarget` take no device and record TorchRef's global default. Worked around in Moorlight (12); the clean fix is in TorchRef's `_create_loss_state` (pass the refinement's device).
 - **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
 
 ## Log
@@ -130,3 +135,12 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — integrated 10 (fix-manifest-active): `active` on a model entry was lost unless last (reported by the dev-viewer session), and reopening a manifest that names remote-cache files by their local path loaded them again (found while reproducing). New smoke check fails before, passes after; `dev` 13/13.
 - 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev` (merged below).
 - 2026-11-30 — merged the map-blur README follow-up (f98e892).
+- 2026-11-30 — recorded the fast-contour details (11) and the Metal scaler-target warning (open question on 5).
+- 2026-11-30 — 11 (fast contour): contours the blurred grid the user sees, σ relative to it (HEWL 2mFo-DFc at 1.5 σ: as read 7608 points, B +80 6344, B −20 7147, back to 0 identical). Waiting for the user's go, then commit + merge dev.
+- 2026-11-30 — integrated 12 (fix-metal-scaler): the Metal warning came from two TorchRef scaler targets recording the global default device (Moorlight pins it to the CPU); their values were on the device already. Engine now builds under TorchRef's default = its device, behind the real-space lock. Results identical within run-to-run spread; smoke 13/13 on the branch and on `dev`.
+- 2026-11-30 — integrated 11 (fast contour, merge 13a9fa0) and 8 (input controls, merge 5615564). They overlapped in `contourAll()` (app.js): combined by hand, input controls' throttle (a pass at least every 150 ms during a scroll or pan, run again if something changed) with fast contour's parallel fetch of all visible maps. `dev` 14/14; a `dev` viewer on spare port 8811 loaded with no new console errors and, under a synthetic 1.5 s trackpad scroll, re-contoured every ~160 ms (only the scrolled map, as intended). Stopped it and restored `server.json`.
+- 2026-11-30 — pushed `dev` to the fork (972b695..9887464). Recorded 13 (side panel toggle) and 14 (blur controls redesign); both touch `app.js` and `style.css` and will need a small merge with each other.
+- 2026-11-30 — 14 (blur controls): out-of-range B in a manifest now opens clamped with a note (e.g. +1500 → +1000), not silently; the old −500…2000 range is gone from the command, README, CHANGELOG, skill and manifest docs. `load_session` returns `notes` (opened, but not exactly as written) next to `errors` (not opened).
+- 2026-11-30 — integrated 15 (scroll speed, one line in app.js): merge dbc9b48, smoke 14/14. Since c63691c `dev` changed only app.js and this ledger, so the dev viewer can move to the new `dev` with a page reload; the blur controls redesign (14) changes Python files and will need a restart of that viewer when it lands.
+- 2026-11-30 — user: the side panel always stays on the right and only hides or shows by aspect ratio (no layout moves); passed to the side-panel session.
+- 2026-11-30 — 13 reworked as the user asked: always on the right, default by orientation, no layout moves (tested 1100×700 and 700×900 in its test viewer).
