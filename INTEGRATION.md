@@ -42,6 +42,7 @@ Rules:
 | 14 | Blur controls redesign: per map a *B* button opens a B field with *Apply*; the server sends the allowed range (`b_limits`) | `exp/blur-panel` (726c21a, 4c0449f) | in `dev` (2be2d62) | – |
 | 15 | Trackpad scroll changes the map level 1.5× faster (`TRACKPAD_LEVEL_RATE` 0.0007 → 0.00105); mouse wheel unchanged | `exp/scroll-speed` (edb842a, from `dev` 24989de) | in `dev` (dbc9b48) | – |
 | 16 | Fix: a trackpad two-finger click-drag (and its momentum scroll) no longer changes the map level; pinch zoom unaffected | `exp/trackpad-drag-scroll` (3729628) | in `dev` (0bbb33c) | – |
+| 17 | Toolbar menus with a quick bar: tools grouped in menus, ☆ pins a tool as a button next to them; commands `quick_tools`, `set_quick_tools` | `exp/toolbar-menus` (from `dev` ba13039), worktree `.claude/worktrees/toolbar-menus` | in progress, uncommitted; must merge `dev` (blur controls and side panel changed the toolbar, `app.js`, `style.css` since) | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -149,3 +150,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — integrated 16 (trackpad drag scroll, app.js only): merge 0bbb33c, smoke 14/14. Still no Python change since c63691c, so the dev viewer can take it with a page reload.
 - 2026-11-30 — integrated 13 (side panel, always on the right): merge 7f0c08f, app.js auto-merged with the trackpad fix; smoke 14/14; a `dev` viewer on 8811 started with the panel shown (landscape), the toolbar button and the `\` key each toggled it both ways (view 659 ↔ 1024 px wide), no script errors. Removed the stale `server.json` that viewer left behind (there was none before).
 - 2026-12-01 — integrated 14 (blur controls redesign): merge 2be2d62, clean (README, CHANGELOG, app.js, style.css auto-merged with the side panel); smoke 14/14. `dev` viewer on 8811: B button per map, field hidden until opened, Apply 40 → server B = 40 (range −179.1…1000 at 1.8 Å), reset to 0, side panel still toggles, no script errors. This merge changes Python files: the user's `dev` viewer needs a restart, not just a reload, to show it.
+- 2026-12-01 — the user's `dev` viewer (8803) already runs 2be2d62, no restart needed. Finished worktrees were removed by their sessions (branches kept). Recorded 17 (toolbar menus).
