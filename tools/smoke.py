@@ -104,6 +104,19 @@ def main():
             assert len(s.molecules) == n_mol and len(s.maps) == n_map, (n_mol, n_map, len(s.molecules), len(s.maps))
             return f"{len(r['models'])} models, {len(r['maps'])} maps"
         check("save and reopen session manifest", roundtrip)
+    if all(c in COMMANDS for c in ("blur_map", "save_session", "load_session")):
+        def blur():
+            x = next(iter(s.maps.values()))
+            s.blur_map(map_id=x.id, b=60)
+            p = os.path.join(work, "smoke_blur.moorlight.json")
+            s.save_session(p)
+            s.load_session(p, replace=True)
+            y = next(m for m in s.maps.values() if m.name == x.name)
+            b = y.info().get("b_blur")
+            assert b == 60, f"a map blurred to B=60 reopens with B={b}: save_session/load_session must keep the blur"
+            s.blur_map(map_id=y.id, b=0)
+            return "B kept through save and reopen"
+        check("blurred map through a session manifest", blur)
     if all(c in COMMANDS for c in ("tour_add", "tour_save", "tour_load", "tour_clear")):
         def tour():
             s.tour_clear()
