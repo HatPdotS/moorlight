@@ -642,20 +642,31 @@ function applyMapVisibility() {
 }
 
 let contourTimer = null, contourBusy = false;
+// Contours follow a change after 120 ms of quiet, but at least every CONTOUR_EVERY ms while changes keep coming
+// (a trackpad scroll or pan is a stream of events: a plain debounce would not redraw until the stream stops).
+const CONTOUR_EVERY = 150;
+let contourStarted = -1e9;
 function scheduleContour(now = false) {
   clearTimeout(contourTimer);
-  contourTimer = setTimeout(contourAll, now ? 0 : 120);
+  const due = now || performance.now() - contourStarted > CONTOUR_EVERY;
+  contourTimer = setTimeout(contourAll, due ? 0 : 120);
 }
+let contourAgain = false;      // a change arrived while contouring: run once more when done
 async function contourAll() {
-  if (contourBusy) { scheduleContour(); return; }
+  if (contourBusy) { contourAgain = true; return; }
   contourBusy = true;
+  contourAgain = false;
+  contourStarted = performance.now();
   try {
     for (const [id, m] of S.maps) {
       if (!m.info.visible || SLICE.style === "slice") continue;
       if (m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5 && m.lastLevel === m.info.level_sigma) continue;
       await contourMap(id);
     }
-  } finally { contourBusy = false; }
+  } finally {
+    contourBusy = false;
+    if (contourAgain) scheduleContour();
+  }
 }
 async function contourMap(id) {
   const m = S.maps.get(id);
