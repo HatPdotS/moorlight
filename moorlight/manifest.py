@@ -24,7 +24,8 @@ Fields (all optional except a path per entry):
   and ``kind`` (``diff`` or ``2fofc``); without ``f`` Moorlight picks the columns it recognises. ``name``,
   ``visible`` (default: false, except the first map), ``level_abs`` (contour in map units, as Coot's absolute level)
   or ``level_sigma``, ``radius`` (Å around the centre), ``color``, ``d_min``, ``refinement_map`` (true: the R map),
-  ``b_blur`` (B in Å² applied to the map: > 0 blurred, < 0 sharpened; ``level_abs`` then refers to that map).
+  ``b_blur`` (B in Å² applied to the map: > 0 blurred, < 0 sharpened; ``level_abs`` then refers to that map; a B
+  outside the map's ``b_limits`` is set to the limit and reported when the session opens).
 - ``dictionaries``: restraint CIFs (ligands).
 - ``view``: ``center`` [x, y, z], and as saved by Moorlight ``zoom``, ``orient`` (quaternion), ``slab``.
 - ``refinement``: ``space`` (reciprocal / real), ``data`` (MTZ with observed data for reciprocal space) and
