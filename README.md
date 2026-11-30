@@ -74,6 +74,39 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
 
 Press `?` in the viewer for keys and mouse controls.
 
+## Sessions: process on a cluster, look locally
+
+A session manifest (`*.moorlight.json`) says what to open and how to show it: models with names, colours and
+visibility; maps with their columns (`F*W` weights such as `dF*W_InVa`), kind, name, contour level (in σ, or absolute
+as in Coot), radius and visibility; restraint dictionaries; the view; tour stops; and the data for reciprocal-space
+refinement. Paths in it are relative to the manifest, so a pipeline on a cluster writes one next to its results and
+it opens locally or over SSH the same way:
+
+```bash
+moorlight cluster:/data/.../run1/session.moorlight.json     # files fetched over SSH as needed
+moorlight cmd load_session path=run1/session.moorlight.json replace=true
+moorlight cmd save_session path=cluster:/data/.../run1/review.moorlight.json   # the current state, written back
+```
+
+Writing one needs only the standard library (Python >= 3.6), so it runs in any cluster environment:
+
+```python
+from moorlight.manifest import Manifest
+m = Manifest("ligand site", folder="/data/.../run1")
+m.model("model.pdb", name="dark model")
+m.map("maps/difference_map.mtz", f="dF*W_InVa", phi="PHDELWT", kind="diff",
+      name="45 ps: observed", level_abs=0.004, visible=True, radius=14)
+m.refinement(data="dark.mtz", columns="F,SIGF")       # only if reciprocal-space refinement should use these data
+m.view(center=(12.0, 4.5, -8.2))
+m.write("session.moorlight.json")
+```
+
+Or write the JSON directly; [moorlight/manifest.py](moorlight/manifest.py) lists every field. *Open…* opens
+manifests like any file, Moorlight tour files open the same way, and a file that cannot be read is reported while the
+rest loads. An MTZ holding several observed data sets (dark and light in a difference file) is never picked for
+reciprocal-space refinement on its own; name the data and columns in the manifest or with `set_refinement_options
+data= columns=`.
+
 ## Remote data over SSH
 
 Data on a cluster or beamline machine opens without copying it by hand. *Open…* lists folders on this computer or on a

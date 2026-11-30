@@ -95,7 +95,7 @@ def _file_kind(name, is_dir):
         return "folder"
     low = name.lower()
     for ext, kind in (((".pdb", ".ent"), "model"), ((".cif", ".mmcif"), "cif"), ((".mtz",), "mtz"),
-                      ((".map", ".ccp4", ".mrc"), "map"), ((".json",), "tour")):
+                      ((".map", ".ccp4", ".mrc"), "map"), ((".json",), "session")):
         if low.endswith(ext):
             return kind
     return None
@@ -154,6 +154,9 @@ class Session:
         self.remotes = remotes or Remotes()     # SSH file systems (host:/path), with a local cache of fetched files
         self._recip = None               # TorchRef refinement of a molecule against its data (reused while atoms are unchanged)
         self.rsr_space = "reciprocal"    # chosen refinement space; reciprocal needs observed data and the map target
+        self.data_file = None            # MTZ with observed data for reciprocal space, when not one of the maps' files
+        self.data_file_columns = None    # its observed columns ('F/SIGF'), chosen when the file has several sets
+        self.session_title = ""          # title of the last session manifest opened (kept when saving)
         self._data_cols = {}             # MTZ path -> observed-data columns ('F/SIGF', ...) or None
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
@@ -622,11 +625,12 @@ class Session:
         return {"folder": d, "figures": out}
 
     # ============================================================== loading
-    @command("Load a model (PDB or mmCIF).", {"path": ("string", "file path (remote: host:/path over SSH)")})
-    def load_model(self, path):
+    @command("Load a model (PDB or mmCIF).", {"path": ("string", "file path (remote: host:/path over SSH)"),
+                                              "name": ("string", "name shown in the panel (default: file name)")})
+    def load_model(self, path, name=None):
         self._require_no_rsr()
         p = self._input(path)
-        m = Molecule(p, bond_orders=self.bond_orders)
+        m = Molecule(p, name=name or None, bond_orders=self.bond_orders)
         m.origin = self.remotes.origin(p)
         self.molecules[m.id] = m
         self.active_mol = m.id
@@ -894,6 +898,176 @@ class Session:
         return p
 
     # ============================================================== files
+    @command("Open a session manifest (JSON, e.g. written by a script on a cluster): models, maps with their columns, "
+             "names, levels and visibility, restraint dictionaries, the view and tour stops. Relative paths in it are "
+             "relative to the manifest, so a manifest on a remote machine (host:/path) opens its files there over SSH. "
+             "Moorlight tour files open too. Files that cannot be opened are reported, the rest still load.",
+             {"path": ("string", "manifest (.moorlight.json), local or host:/path"),
+              "replace": ("boolean", "close the open models and maps first (default false: add to them)")})
+    def load_session(self, path, replace=False):
+        from . import manifest as MF
+        self._require_no_rsr()
+        local = self._input(path)
+        with open(local) as fh:
+            obj = json.load(fh)
+        if not MF.is_manifest(obj):
+            raise ValueError(f"{path} is not a Moorlight session manifest")
+        if "files" in obj and "stops" in obj and "models" not in obj:
+            return self.tour_load(path)
+        man = MF.normalise(obj)
+        where = self.remotes.origin(local) or os.path.abspath(local)
+        base = MF.split_base(where)
+        R = lambda p: MF.resolve(p, base)
+        if replace:
+            for mid in list(self.molecules):
+                self.close_molecule(mid)
+            for xid in list(self.maps):
+                self.close_map(xid)
+        done, errors = {"models": [], "maps": []}, []
+        for d in man.get("dictionaries", []):
+            try:
+                self.add_dictionary(R(d))
+            except Exception as e:
+                errors.append(f"dictionary {d}: {e}")
+        for e in man.get("models", []):
+            try:
+                mid = self.load_model(R(e["path"]), name=e.get("name"))["mol"]
+                kw = {k: e[k] for k in ("visible", "color", "style") if k in e}
+                if kw:
+                    self.set_molecule(mid, **kw)
+                if e.get("active"):
+                    self.set_active_molecule(mid)
+                done["models"].append(mid)
+            except Exception as ex:
+                errors.append(f"model {e.get('path')}: {type(ex).__name__}: {ex}")
+        maps = man.get("maps", [])
+        any_shown = any("visible" in e for e in maps)
+        for i, e in enumerate(maps):
+            try:
+                p = R(e["path"])
+                kind = e.get("kind")
+                if p.lower().rstrip("/").endswith(".mtz"):
+                    if e.get("f"):
+                        kind = kind or guess_kind(split_weight(e["f"])[0])
+                        infos = self.load_mtz(p, columns=[f"{e['f']},{e['phi']},{kind}"], d_min=e.get("d_min"))
+                    else:
+                        infos = self.load_mtz(p, label=e.get("name"), d_min=e.get("d_min"))
+                else:
+                    infos = [self.load_map(p, difference=None if kind is None else kind == "diff", label=e.get("name"))]
+                for info in infos:
+                    x = self.maps[info["id"]]
+                    if e.get("name") and len(infos) == 1:
+                        x.name = str(e["name"])
+                    shown = e.get("visible", False) if any_shown else i == 0
+                    self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"), level_abs=e.get("level_abs"),
+                                 radius=e.get("radius"), color=e.get("color"),
+                                 refinement_map=bool(e.get("refinement_map")) or None)
+                    done["maps"].append(x.id)
+            except Exception as ex:
+                errors.append(f"map {e.get('path')}: {type(ex).__name__}: {ex}")
+        ref = man.get("refinement") or {}
+        try:
+            if ref.get("data"):
+                self.set_refinement_options(data=R(ref["data"]), columns=ref.get("columns"))
+            if ref.get("space"):
+                self.set_refinement_options(space=ref["space"])
+        except Exception as ex:
+            errors.append(f"refinement: {ex}")
+        tour = man.get("tour") or {}
+        if tour.get("stops"):
+            self.tour = {"title": tour.get("title", man.get("title", "")), "stops": tour["stops"]}
+            self.tour_index = -1
+            self.push_tour()
+        self._apply_view(man.get("view") or {})
+        self.push_maps()
+        title = man.get("title") or os.path.basename(where)
+        self.session_title = man.get("title") or self.session_title
+        self.say(f"session {title}: {len(done['models'])} models, {len(done['maps'])} maps"
+                 + (f"; {len(errors)} not opened: " + "; ".join(errors) if errors else ""))
+        return {"title": title, "models": done["models"], "maps": done["maps"], "errors": errors}
+
+    def _apply_view(self, v):
+        msg = {"type": "view_cmd"}
+        for k in ("center", "orient", "zoom", "slab"):
+            if v.get(k) is not None:
+                msg[k] = [float(t) for t in v[k]] if isinstance(v[k], (list, tuple)) else float(v[k])
+        if len(msg) > 1:
+            self.view.update({k: msg[k] for k in msg if k != "type"})
+            self.broadcast(msg)
+
+    @command("Save the open models and maps, their names, levels, colours and visibility, the view and the tour as a "
+             "session manifest. Paths of files below the manifest's folder are written relative (manifest and files "
+             "can move together); a manifest saved to host:/path is written there over SSH.",
+             {"path": ("string", "manifest to write (.moorlight.json), local or host:/path"),
+              "title": ("string", "title (default: the tour title)")}, view_only=True)
+    def save_session(self, path, title=None):
+        from . import manifest as MF
+        if not path.endswith(".json"):
+            path += MF.SUFFIX
+        remote = self.remotes.resolve(path)
+        if remote:
+            host, port, rpath = remote
+            where = remote_spec(host, rpath, port)
+        else:
+            where = os.path.abspath(self._path(path))
+        base = MF.split_base(where)
+        rel = lambda p: MF.relativise(self._origin(p), base)
+        v = self._fresh_view() if hasattr(self, "_fresh_view") else self.view
+        out = {"moorlight_session": MF.FORMAT, "title": title or self.session_title or self.tour.get("title") or "",
+               "models": [], "maps": []}
+        for m in self.molecules.values():
+            if not m.path:
+                continue
+            e = {"path": rel(m.path), "name": m.name, "visible": bool(m.visible)}
+            if m.color:
+                e["color"] = m.color
+            if m.style:
+                e["style"] = m.style
+            if m.id == self.active_mol:
+                e["active"] = True
+            out["models"].append(e)
+        for x in self.maps.values():
+            if not getattr(x, "path", None):
+                continue
+            e = {"path": rel(x.path), "name": x.name, "kind": x.kind, "visible": bool(x.visible),
+                 "level_sigma": round(float(x.level_sigma), 6), "radius": x.radius, "color": x.color}
+            if x.f:
+                e.update(f=x.f, phi=x.phi)
+            if x.d_min:
+                e["d_min"] = x.d_min
+            if x.id == self.refinement_map:
+                e["refinement_map"] = True
+            out["maps"].append(e)
+        mine = os.path.join(self.workdir, ".moorlight")
+        dicts = [rel(p) for p in self.cif_paths if not os.path.abspath(p).startswith(mine)]
+        if dicts:
+            out["dictionaries"] = dicts
+        out["view"] = {k: v.get(k) for k in ("center", "orient", "zoom", "slab") if v.get(k) is not None}
+        out["refinement"] = {"space": self.rsr_space}
+        if self.data_file:
+            out["refinement"]["data"] = rel(self.data_file)
+            if self.data_file_columns:
+                out["refinement"]["columns"] = self.data_file_columns
+        if self.tour["stops"]:
+            out["tour"] = {"title": self.tour["title"], "stops": self.tour["stops"]}
+        text = json.dumps(out, indent=1)
+        if remote:
+            import tempfile
+            fd, tmp = tempfile.mkstemp(suffix=".json", prefix="moorlight-session-")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(text)
+            try:
+                p = self.remotes.upload(tmp, path)
+            finally:
+                os.remove(tmp)
+        else:
+            p = where
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as fh:
+                fh.write(text)
+        self.say(f"session saved: {p} ({len(out['models'])} models, {len(out['maps'])} maps)")
+        return {"path": p, "models": len(out["models"]), "maps": len(out["maps"])}
+
     @command("Open a file or folder by its type: a TorchRef / refinement folder, a model (PDB/mmCIF), an MTZ, a CCP4/MRC "
              "map, a restraint CIF or a tour JSON. Paths may be local or remote (host:/path or a named remote, "
              "name:path, over SSH).",
@@ -917,7 +1091,7 @@ class Session:
         if low.endswith((".map", ".ccp4", ".mrc")):
             return self.load_map(path, label=label)
         if low.endswith(".json"):
-            return self.tour_load(path)
+            return self.load_session(path)
         raise ValueError(f"cannot open {path}: not a model, MTZ, map, CIF, tour or folder")
 
     @command("List a folder for opening files: local (default: the work folder) or remote (host:/path, or name: for a "
@@ -1082,13 +1256,19 @@ class Session:
              "the map used for real-space refinement.",
              {"map_id": ("integer", "map id"), "visible": ("boolean", ""), "level_sigma": ("number", ""),
               "radius": ("number", "contour box half width"), "color": ("string", "css colour"),
-              "refinement_map": ("boolean", "use for real-space refinement")}, view_only=True)
-    def set_map(self, map_id, visible=None, level_sigma=None, radius=None, color=None, refinement_map=None):
+              "refinement_map": ("boolean", "use for real-space refinement"),
+              "level_abs": ("number", "contour level in map units (as Coot's absolute level), instead of level_sigma")},
+             view_only=True)
+    def set_map(self, map_id, visible=None, level_sigma=None, radius=None, color=None, refinement_map=None,
+                level_abs=None):
         x = self.maps[int(map_id)]
         if visible is not None:
             x.visible = bool(visible)
         if level_sigma is not None:
             x.level_sigma = float(level_sigma)
+        if level_abs is not None:           # in map units, as Coot's absolute level: the map's exact rms needs its grid
+            x.grid
+            x.level_sigma = abs(float(level_abs)) / x.rms
         if radius is not None:
             x.radius = float(radius)
         if color:
@@ -1119,6 +1299,14 @@ class Session:
         self.push_maps()
         self.push_rsr_settings()
         return "ok"
+
+    @command("Rename a molecule (the name shown in the panel, state and results).",
+             {"mol": ("integer", "molecule id"), "name": ("string", "new name")}, view_only=True)
+    def rename_molecule(self, mol, name):
+        m = self.mol(int(mol))
+        m.name = str(name)
+        self.push_model(m)
+        return {"mol": m.id, "name": m.name}
 
     @command("Close a molecule.", {**MOL})
     def close_molecule(self, mol=None):
@@ -1732,6 +1920,10 @@ class Session:
         """MTZ with observed data (F/SIGF or I/SIGI) for reciprocal-space refinement: the refinement map's file first,
         then any other loaded MTZ. Returns (path, columns) or (None, None)."""
         from .recip import data_columns
+        if self.data_file:
+            cols = self.data_file_columns or data_columns(self.data_file)
+            if cols:
+                return self.data_file, cols
         order = ([self.maps[self.refinement_map]] if self.refinement_map in self.maps else []) + list(self.maps.values())
         for x in order:
             p = getattr(x, "path", None)
@@ -1750,11 +1942,11 @@ class Session:
         if not data:
             return None
         e = self._recip
-        if e is None or not e.fits(m, data, self.cif_paths):
+        if e is None or not e.fits(m, data, self.cif_paths, cols):
             self.broadcast({"type": "status", "text": f"setting up TorchRef refinement of {m.name} against "
                                                       f"{os.path.basename(data)} ({cols})…"})
             self._recip = None
-            e = self._recip = RecipEngine(m, data, self.cif_paths)
+            e = self._recip = RecipEngine(m, data, self.cif_paths, columns=cols)
             self.say(f"TorchRef refinement of {m.name}: {e.n} atoms, {e.reflections} reflections ({cols}) on "
                      f"{_device_name(e.device)}, set up in {e.build_time:.1f} s" + (f" – {e.note}" if e.note else ""))
         return e
@@ -1994,13 +2186,32 @@ class Session:
              "WDF; dark reference = dark_model, else other altlocs of the residue, else starting coordinates) "
              "or 'both'. nonbonded: atoms repel each other (default off). dark_model 0 clears it.",
              {"space": ("string", "reciprocal | real"),
+              "data": ("string", "MTZ with observed data for reciprocal space when it is not one of the maps' files "
+                                 "(local or host:/path); empty string: back to the maps' files"),
+              "columns": ("string", "observed columns in that MTZ, e.g. 'Fo_dark,SIGFo_dark' (needed when it has "
+                                    "several data sets)"),
               "target": ("string", "map | difference | both"), "weight": ("number", "map weight (60)"),
               "diff_weight": ("number", "difference weight (60)"), "nonbonded": ("boolean", "atoms repel"),
               "refinement_map": ("integer", "map id for the map target"),
               "diff_map": ("integer", "map id for the difference target"),
               "dark_model": ("integer", "molecule id of the dark state (0 = none)")})
     def set_refinement_options(self, target=None, weight=None, diff_weight=None, nonbonded=None,
-                               refinement_map=None, diff_map=None, dark_model=None, space=None):
+                               refinement_map=None, diff_map=None, dark_model=None, space=None, data=None,
+                               columns=None):
+        if data is not None:
+            if not data:
+                self.data_file = self.data_file_columns = None
+            else:
+                from .recip import data_columns, column_names, observed_sets
+                p = self._input(data)
+                if columns:
+                    column_names(p, columns)                 # raises with the sets that are there
+                    columns = columns.replace(",", "/")
+                elif not data_columns(p):
+                    sets = observed_sets(p)
+                    raise ValueError(f"{data}: " + (f"several observed data sets ({', '.join(sets)}): choose one with "
+                                                    "columns=" if sets else "no observed data (F/SIGF or I/SIGI)"))
+                self.data_file, self.data_file_columns = p, columns or None
         if space is not None:
             if space not in ("reciprocal", "real"):
                 raise ValueError("space must be reciprocal or real")
