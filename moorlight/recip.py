@@ -12,6 +12,10 @@ second after the first one. ``RecipJob`` has the interface of ``rsr.RSRJob`` (li
 Optimisers: while an atom is dragged the target moves with every mouse event, so Adam takes one bounded step per
 gradient (~60 ms on CPU for a small protein, smooth to follow); with nothing pulled, L-BFGS settles the zone (about
 3x faster to converge than Adam). Both minimise the same loss; only the optimiser changes.
+
+Device: the best available one (CUDA, then Metal/MPS, then CPU), or MOORLIGHT_DEVICE / ``moorlight --device``. On
+Metal the few operations PyTorch lacks there (lstsq in the scaler set-up) run on the CPU; a full loss and gradient for
+17k atoms against 124k reflections takes ~0.12 s on an Apple M-series GPU against ~0.25 s on its CPU.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ import tempfile
 import threading
 import time
 
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")    # before torch: ops Metal lacks run on the CPU
+
 import gemmi
 import numpy as np
 import torch
@@ -27,6 +33,7 @@ import torch
 _lock = threading.RLock()        # one TorchRef refinement at a time
 PULL_K = 2000.0                  # pull spring constant (per Å²) against the ML + geometry loss
 ADAM_LR = 0.05                   # Å per step while an atom is dragged
+MAINTAIN_EVERY = 10              # Adam steps between TorchRef maintenance hooks (e.g. the non-bonded pair list)
 
 
 def data_columns(path):
@@ -42,6 +49,18 @@ def data_columns(path):
     return None
 
 
+def pick_device(pref=None):
+    """'auto' (default): CUDA, else Metal (MPS), else CPU; or 'cpu' / 'mps' / 'cuda[:n]'."""
+    pref = (pref or os.environ.get("MOORLIGHT_DEVICE") or "auto").lower()
+    if pref == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    return torch.device(pref)
+
+
 def _signature(mol):
     """Atoms, occupancies and B-factors of a molecule: a refinement built for one signature fits only that."""
     occ = np.round([i[6] for i in mol.info], 3)
@@ -52,22 +71,30 @@ def _signature(mol):
 class RecipEngine:
     """A TorchRef LBFGSRefinement of one molecule against one data set, coordinates only."""
 
-    def __init__(self, mol, data_path, cif_paths=()):
-        os.environ.setdefault("TORCHREF_DEVICE", "cpu")
+    def __init__(self, mol, data_path, cif_paths=(), device=None):
         from torchref.refinement.lbfgs_refinement import LBFGSRefinement
 
         self.mol_id, self.data_path, self.cifs = mol.id, data_path, tuple(cif_paths)
         self.sig = _signature(mol)
+        self.device = pick_device(device)
+        self.note = None
         t0 = time.time()
         fd, tmp = tempfile.mkstemp(suffix=".pdb", prefix="moorlight_recip_")
         os.close(fd)
         try:
             mol.write(tmp)
+            kw = dict(data_file=data_path, pdb=tmp, adp_mode="preserve")
+            if self.cifs:
+                kw["cif"] = list(self.cifs)
             with _lock:
-                kw = dict(data_file=data_path, pdb=tmp, device=torch.device("cpu"), adp_mode="preserve")
-                if self.cifs:
-                    kw["cif"] = list(self.cifs)
-                self.r = LBFGSRefinement(**kw)
+                try:
+                    self.r = LBFGSRefinement(device=self.device, **kw)
+                except (NotImplementedError, RuntimeError) as e:
+                    if self.device.type == "cpu":
+                        raise
+                    self.note = f"{self.device.type} failed ({type(e).__name__}: {str(e)[:120]}), running on the CPU"
+                    self.device = torch.device("cpu")
+                    self.r = LBFGSRefinement(device=self.device, **kw)
         finally:
             os.unlink(tmp)
         m = self.r.model
@@ -93,9 +120,10 @@ class RecipEngine:
     def sync(self, mol):
         """Copy the molecule's current coordinates into the TorchRef model (all atoms)."""
         m = self.r.model
-        xyz = torch.tensor(mol.xyz[self.tr_to_mol], dtype=m.xyz().dtype)
-        m.xyz.update_refinable_mask(torch.ones(self.n, dtype=torch.bool))
-        m.xyz.set(xyz, torch.ones(self.n, dtype=torch.bool))
+        xyz = torch.tensor(mol.xyz[self.tr_to_mol], dtype=m.xyz().dtype, device=self.device)
+        every = torch.ones(self.n, dtype=torch.bool, device=self.device)
+        m.xyz.update_refinable_mask(every)
+        m.xyz.set(xyz, every)
 
     def rfactors(self):
         with _lock, torch.no_grad():
@@ -133,9 +161,10 @@ class RecipJob:
         engine.sync(mol)
         self.moving_mol = np.array(sorted(moving_idx))
         self.mol_to_moving = {int(j): k for k, j in enumerate(self.moving_mol)}
-        self.moving_tr = torch.tensor([engine.mol_to_tr[int(i)] for i in self.moving_mol], dtype=torch.long)
+        dev = engine.device
+        self.moving_tr = torch.tensor([engine.mol_to_tr[int(i)] for i in self.moving_mol], dtype=torch.long, device=dev)
         m = engine.r.model
-        mask = torch.zeros(engine.n, dtype=torch.bool)
+        mask = torch.zeros(engine.n, dtype=torch.bool, device=dev)
         mask[self.moving_tr] = True
         with _lock:
             m.xyz.update_refinable_mask(mask)
@@ -146,6 +175,7 @@ class RecipJob:
         self.start_xyz = m.xyz().detach()[self.moving_tr].clone()
         self._pull_version = 0
         self._opt, self._opt_mode, self._opt_version = None, None, -1
+        self._adam_steps = 0
         self.r0 = engine.rfactors()
         self.build_time = time.time() - t0 + engine.build_time
         engine.build_time = 0.0          # paid once
@@ -157,8 +187,8 @@ class RecipJob:
         xyz = self.engine.r.model.xyz()
         if not pulls:
             return xyz.sum() * 0.0
-        idx = torch.tensor([self.engine.mol_to_tr[i] for i in pulls], dtype=torch.long)
-        tgt = torch.tensor(np.array(list(pulls.values())), dtype=xyz.dtype)
+        idx = torch.tensor([self.engine.mol_to_tr[i] for i in pulls], dtype=torch.long, device=xyz.device)
+        tgt = torch.tensor(np.array(list(pulls.values())), dtype=xyz.dtype, device=xyz.device)
         return self.pull_k * ((xyz[idx] - tgt) ** 2).sum()
 
     def set_pull(self, mol_idx, target):
@@ -183,9 +213,36 @@ class RecipJob:
             else:
                 self._opt = torch.optim.LBFGS(params, lr=1.0, max_iter=5, history_size=20, line_search_fn="strong_wolfe")
             self._opt_mode, self._opt_version = mode, self._pull_version
+        if mode == "adam":
+            return self._adam_step()
         with _lock:
             loss = self.state.step(self._opt, context="moorlight.recip")
         return float(loss.detach()) if loss is not None else float("nan")
+
+    def _adam_step(self):
+        """One Adam step on the same full loss, without LossState.run's per-step maintenance: the pair-list checks
+        cost more than the loss itself for a large model, and a dragged zone moves at most ~ADAM_LR Å per step, so
+        they run every MAINTAIN_EVERY steps."""
+        try:
+            from torchref.refinement.loss_state import _freeze_graph_extras as guard   # prune gradients we do not need
+        except ImportError:
+            import contextlib
+            guard = lambda *a: contextlib.nullcontext()
+        with _lock, guard(self.state, self._opt):
+            self._opt.zero_grad()
+            loss = self.state.aggregate()
+            ok = bool(torch.isfinite(loss))
+            if ok:
+                loss.backward()
+                self._opt.step()
+        self._adam_steps += 1
+        if self._adam_steps % MAINTAIN_EVERY == 0:
+            with _lock:
+                for t in self.state.targets.values():
+                    hook = getattr(t, "maintenance", None)
+                    if callable(hook):
+                        hook()
+        return float(loss.detach()) if ok else float("nan")
 
     def run(self, max_steps=200, until_converged=True):
         self.running = True
@@ -215,36 +272,37 @@ class RecipJob:
         return self.status
 
     def moving_coords(self):
-        return self.engine.r.model.xyz().detach()[self.moving_tr].numpy().copy()
+        return self.engine.r.model.xyz().detach()[self.moving_tr].cpu().numpy().astype(np.float64)
 
     def geometry_stats(self):
         """Bond and angle deviations of the restraints that touch moving atoms, and the largest shift."""
         out = {}
-        with torch.no_grad():
-            xyz = self.engine.r.model.xyz().detach().double()
+        with torch.no_grad():         # on the CPU in float64 (Metal has no float64)
+            xyz = self.engine.r.model.xyz().detach().cpu().double()
+            mt = self.moving_tr.cpu()
             moving = torch.zeros(self.engine.n, dtype=torch.bool)
-            moving[self.moving_tr] = True
+            moving[mt] = True
             rr = self.engine.r.model.restraints.restraints
             b = rr.get("bond", {}).get("all")
             if b is not None and len(b["indices"]):
-                bi = b["indices"].long()
+                bi = b["indices"].long().cpu()
                 sel = moving[bi].any(1)
                 if sel.any():
                     d = (xyz[bi[sel, 0]] - xyz[bi[sel, 1]]).norm(dim=1)
-                    dev = d - b["references"].double()[sel]
+                    dev = d - b["references"].cpu().double()[sel]
                     out["bond_rmsd"] = float(dev.pow(2).mean().sqrt())
-                    out["bond_max_z"] = float((dev / b["sigmas"].double()[sel]).abs().max())
+                    out["bond_max_z"] = float((dev / b["sigmas"].cpu().double()[sel]).abs().max())
             a = rr.get("angle", {}).get("all")
             if a is not None and len(a["indices"]):
-                ai = a["indices"].long()
+                ai = a["indices"].long().cpu()
                 sel = moving[ai].any(1)
                 if sel.any():
                     v1 = xyz[ai[sel, 0]] - xyz[ai[sel, 1]]
                     v2 = xyz[ai[sel, 2]] - xyz[ai[sel, 1]]
                     cos = (v1 * v2).sum(1) / (v1.norm(dim=1) * v2.norm(dim=1))
                     ang = torch.rad2deg(torch.acos(cos.clamp(-1, 1)))
-                    out["angle_rmsd_deg"] = float((ang - a["references"].double()[sel]).pow(2).mean().sqrt())
-            out["max_shift"] = float((xyz[self.moving_tr] - self.start_xyz.double()).norm(dim=1).max())
+                    out["angle_rmsd_deg"] = float((ang - a["references"].cpu().double()[sel]).pow(2).mean().sqrt())
+            out["max_shift"] = float((xyz[mt] - self.start_xyz.cpu().double()).norm(dim=1).max())
         return out
 
     def apply(self):

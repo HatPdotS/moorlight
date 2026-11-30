@@ -76,6 +76,10 @@ def parse_atom_spec(spec):
             "atom": atom, "altloc": alt or None}
 
 
+def _device_name(dev):
+    return {"mps": "Metal (GPU)", "cuda": "CUDA (GPU)", "cpu": "CPU"}.get(dev.type, str(dev))
+
+
 def _is_model_cif(path):
     """mmCIF with atom coordinates (a model), not only a restraint dictionary."""
     try:
@@ -1751,6 +1755,8 @@ class Session:
                                                       f"{os.path.basename(data)} ({cols})…"})
             self._recip = None
             e = self._recip = RecipEngine(m, data, self.cif_paths)
+            self.say(f"TorchRef refinement of {m.name}: {e.n} atoms, {e.reflections} reflections ({cols}) on "
+                     f"{_device_name(e.device)}, set up in {e.build_time:.1f} s" + (f" – {e.note}" if e.note else ""))
         return e
 
     def _space(self, space=None):
@@ -1970,7 +1976,9 @@ class Session:
 
     def rsr_settings(self):
         data, cols = self._recip_data()
-        return {"target": self.rsr_target, "weight": self.rsr_weight, "diff_weight": self.rsr_diff_weight,
+        from .recip import pick_device
+        dev = self._recip.device if self._recip is not None else pick_device()
+        return {"target": self.rsr_target, "device": _device_name(dev), "weight": self.rsr_weight, "diff_weight": self.rsr_diff_weight,
                 "nonbonded": self.rsr_nonbonded, "refinement_map": self.refinement_map,
                 "diff_map": self.diff_map, "dark_model": self.dark_model,
                 "space": self._space(), "space_choice": self.rsr_space,

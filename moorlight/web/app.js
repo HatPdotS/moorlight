@@ -1393,7 +1393,7 @@ $("#rsr-nonbonded").onchange = (e) => cmd("set_refinement_options", { nonbonded:
 function setRsrSettings(st) {
   S.rsrSettings = st;
   $("#rsr-space").textContent = st.space === "reciprocal"
-    ? `Reciprocal space: TorchRef ML against ${st.data} (${st.data_columns}); only the zone's coordinates move`
+    ? `Reciprocal space on ${st.device}: TorchRef ML against ${st.data} (${st.data_columns}); only the zone's coordinates move`
     : st.target !== "map" ? "Real space: fit to the difference map (the difference target is real space only)"
     : st.reciprocal_available ? "Real space: fit to the R map (Reciprocal would refine against " + st.data + ")"
     : "Real space: fit to the R map (no observed data loaded: open an MTZ with F/SIGF for reciprocal space)";
