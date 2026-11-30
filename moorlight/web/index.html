@@ -129,7 +129,7 @@
           <input id="zone-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="radius (Å)"> Å
           <button id="btn-zone-clear" title="Draw all residues again">Show all</button>
           <button id="btn-hbonds" title="Draw the hydrogen bonds (N/O within 3.3 Å) of the residues of the clicked atoms">H-bonds</button></div>
-        <h3>Maps <span class="hint">scroll wheel changes the ● map</span></h3>
+        <h3>Maps <span class="hint">scroll wheel: the only map shown, else the ● map</span></h3>
         <div id="map-list"></div>
         <div class="row seg" id="style-row"><span class="hint" style="width:62px">maps as</span>
           <button type="button" data-style="mesh" aria-pressed="true">Mesh</button>
@@ -255,7 +255,7 @@
     <tr><td>Left drag</td><td>rotate</td></tr>
     <tr><td>Ctrl/⌘ + left drag / middle drag</td><td>translate</td></tr>
     <tr><td>Right drag (vertical)</td><td>zoom</td></tr>
-    <tr><td>Scroll</td><td>contour level of the ● map, 0.1 σ a notch (Shift: 0.5 σ)</td></tr>
+    <tr><td>Scroll</td><td>contour level of the only map shown (with several shown: the ● map), 0.1 σ a notch (Shift: 0.5 σ)</td></tr>
     <tr><td>Ctrl + scroll</td><td>zoom</td></tr>
     <tr><td>Middle click / double-click atom</td><td>centre on atom</td></tr>
     <tr><td>Left click atom</td><td>label / select atom</td></tr>
@@ -265,7 +265,7 @@
     <tr><td>Click and drag</td><td>rotate</td></tr>
     <tr><td>Two-finger click and drag / ⌘ + drag</td><td>translate</td></tr>
     <tr><td>Pinch</td><td>zoom</td></tr>
-    <tr><td>Two-finger scroll</td><td>contour level of the ● map, in proportion to the scroll (Shift: 3× faster)</td></tr>
+    <tr><td>Two-finger scroll</td><td>contour level of the only map shown (with several shown: the ● map), in proportion to the scroll (Shift: 3× faster)</td></tr>
     <tr><td>Double-click atom</td><td>centre on atom</td></tr>
     <tr><td>Click atom</td><td>label / select atom</td></tr>
     <tr><td>Drag an atom while refining</td><td>pull it</td></tr>
@@ -280,7 +280,7 @@
     <tbody>
     <tr><td>Space / Shift-Space</td><td>next / previous residue</td></tr>
     <tr><td>Ctrl-G or G</td><td>go to residue</td></tr>
-    <tr><td>+ / -</td><td>contour level up / down</td></tr>
+    <tr><td>+ / -</td><td>contour level up / down (the map the scroll wheel sets)</td></tr>
     <tr><td>N / M</td><td>zoom in / out</td></tr>
     <tr><td>D / F</td><td>slab thinner / thicker</td></tr>
     <tr><td>R / Shift-R</td><td>refine triple / sphere at the last clicked atom</td></tr>
