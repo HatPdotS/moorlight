@@ -37,6 +37,7 @@ Rules:
 | 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (2ceee15, 19a0851) | in `dev` (d1497a7) | – |
 | 10 | Fix: session manifests keep the `active` model and reuse files already open (matched by local path or origin) | `fix-manifest-active` (f56c9a9, from `dev`) | in `dev` (597e9ef) | – |
 | 11 | Faster contouring: `chicken_wire()` (marching squares on grid planes, vectorised torch, CPU by default, `MOORLIGHT_CONTOUR_DEVICE`) replaces marching cubes + `np.unique` in `XMap.mesh()` (figures keep marching cubes); the viewer fetches all visible maps at once; 10 fine maps 4.3 s → 0.74 s | `exp/fast-contour` (from `dev` d1497a7), worktree `.claude/worktrees/fast-contour`, test viewer 8803 | in progress, uncommitted until the user says go (session `local_7cd57ad5`); also edits `tools/smoke.py` (new "map contours" check), so merging `dev` will touch the same file | – |
+| 12 | Fix: reciprocal engine builds TorchRef's loss targets on its own device (no CPU/Metal mismatch warnings; results unchanged) | `fix-metal-scaler` (from `dev`) | in `dev` | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -108,7 +109,7 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
   ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
   zone; that is a TorchRef change.
 - **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
-- **Scaler targets on the CPU under Metal (5).** With the reciprocal engine on Metal, TorchRef warns that `adp/scaler_U` and `adp/scaler_log_scale` are on the CPU while the loss state is on `mps:0` (seen by the fast-contour session). With ADPs frozen they do not move atoms; to check whether they cost time or should be moved to the device (or dropped from a coordinates-only loss).
+- **TorchRef: scaler targets ignore the refinement's device.** `ScalerURegularizationTarget` and `ScalerLogScaleTrendTarget` take no device and record TorchRef's global default. Worked around in Moorlight (12); the clean fix is in TorchRef's `_create_loss_state` (pass the refinement's device).
 - **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
 
 ## Log
@@ -133,3 +134,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — merged the map-blur README follow-up (f98e892).
 - 2026-11-30 — recorded the fast-contour details (11) and the Metal scaler-target warning (open question on 5).
 - 2026-11-30 — 11 (fast contour): contours the blurred grid the user sees, σ relative to it (HEWL 2mFo-DFc at 1.5 σ: as read 7608 points, B +80 6344, B −20 7147, back to 0 identical). Waiting for the user's go, then commit + merge dev.
+- 2026-11-30 — integrated 12 (fix-metal-scaler): the Metal warning came from two TorchRef scaler targets recording the global default device (Moorlight pins it to the CPU); their values were on the device already. Engine now builds under TorchRef's default = its device, behind the real-space lock. Results identical within run-to-run spread; smoke 13/13 on the branch and on `dev`.
