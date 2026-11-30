@@ -54,7 +54,7 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   only) and for the difference target. The Refinement panel says which one is used.
 - **Difference target.** Set the refinement target to *difference* (or *map + difference*). Moving atoms are then fitted so that the model's light-minus-dark density matches a difference map (WDF by default), with a fitted scale. The dark reference is D.pdb for TorchRef difference refinement, otherwise the residue's other alternative conformers, otherwise the starting coordinates. The banner shows the live difference CC.
 - **Repulsion.** Non-bonded repulsion is off by default, so you can pull atoms on top of each other. Tick *atoms repel* to switch it on.
-- **Building.** Alternative conformers, rotamers ranked by density, mutate, pepflip, adding residues at either terminus, renumbering, deleting, waters (W, or *Find water sites*), ions, ligands from a CIF that contains coordinates, occupancy/B, undo/redo, save.
+- **Building.** Alternative conformers, rotamers ranked by density, mutate, pepflip, adding residues at either terminus, renumbering, deleting (the Delete tool stays on until Esc: click one residue, atom (Shift) or side chain (Alt) after another), waters (W, or *Find water sites*), ions, ligands from a CIF that contains coordinates, occupancy/B, undo/redo, save.
 - **Peaks tab.** Lists the strongest ± difference peaks with their nearest atom, after symmetry mapping. Click a peak to go there.
   Each peak carries its rank among all peaks of that sign in the cell ("15th of 560 above 3.5σ").
 - **Tours.** A tour is a list of stops, each a saved view (centre, rotation, zoom, slab, visible molecules and maps with their
