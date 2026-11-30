@@ -2,11 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
-- **Refinement in reciprocal space:** with observed data loaded (F/SIGF or I/SIGI), zone, triple, sphere and
-  alternative-conformer refinement minimise TorchRef's full loss (ML against all reflections + geometry of the whole
+- **Refinement in reciprocal space:** *Reciprocal* | *Real space* switch in the toolbar (`set_refinement_options
+  space=`, `refine space=`); *Reciprocal* is greyed out without observed data. In reciprocal space (F/SIGF or I/SIGI
+  loaded), zone, triple, sphere and alternative-conformer refinement minimise TorchRef's full loss (ML against all reflections + geometry of the whole
   model) with only the zone's coordinates given to the optimiser; ADPs and occupancies fixed. Live and pullable as
   before (Adam while dragging, L-BFGS to settle); R/Rfree in the banner. The TorchRef refinement is kept and reused
-  while the atoms stay the same. The real-space fit remains for data without amplitudes and for the difference target.
+  while the atoms stay the same. The real-space fit is the other choice, and the only one for data without amplitudes
+  and for the difference target.
 - **Update phases** (`update_phases`): new 2mFo-DFc and mFo-DFc from the current model, in place of the shown maps.
 - **Remote data over SSH:** *Open…* is now a file browser for this computer and for folders on other machines reached
   with the system `ssh` (named remotes in `~/.moorlight/remotes.json`; `~/.ssh/config`, ProxyJump and ControlMaster

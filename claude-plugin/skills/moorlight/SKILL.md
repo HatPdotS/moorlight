@@ -72,9 +72,10 @@ What the commands cover:
 - **Display for figures:** `show_zone`, `set_molecule style=cartoon`, `show_hbonds`, `show_distance style=hbond`.
 - **Figures:** `figure_preview` (the user sees the figure look in the viewer), `figure` (current view at journal size, nested map surfaces, carved, SVG labels, legend draft, optional
   PyMOL script), `figure_tour` (one per tour stop).
-- **Building and refinement:** `refine` (reciprocal space against the observed data when an MTZ with F/SIGF is
-  loaded, only the zone moving; otherwise a real-space fit; difference-map target), `update_phases` (maps from the
-  current model), `accept_refinement` / `reject_refinement`,
+- **Building and refinement:** `refine` in the space chosen with `set_refinement_options space=reciprocal|real`
+  (or `space=` per call): reciprocal against the observed data (needs an MTZ with F/SIGF; only the zone moves) or a
+  real-space fit to the R map (also the difference-map target); `update_phases` (maps from the current model),
+  `accept_refinement` / `reject_refinement`,
   `fix_atoms`, `add_altconf`, `rotamers` / `set_rotamer`, `mutate`, `flip_peptide`, `add_water`, `add_ion`, `find_waters`,
   `add_ligand`, `add_residue`, `renumber`, `delete`, `set_occupancy`, `set_bfactor`, `undo` / `redo`, `save_model`.
 - **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour can be stepped

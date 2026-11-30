@@ -30,8 +30,10 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   (the map colour for density), brighter towards 3 × level, contour lines at 1, 2, 4 … × level. The live plane faces you
   through the centre and follows the view; *Fix plane* locks it to the molecule, *Depth* moves it along its normal,
   *Thickness* shows the strongest value within the slab, *Through selected atoms* lays it through the labelled atoms.
-- **Refinement in reciprocal space.** Choose a zone, the residue ±1 (R), a sphere (Shift-R), or a new alternative
-  conformer. With observed data loaded (an MTZ with F/SIGF or I/SIGI, e.g. `refined.mtz`), the whole model goes into a
+- **Refinement, in reciprocal or real space.** Choose a zone, the residue ±1 (R), a sphere (Shift-R), or a new
+  alternative conformer. *Reciprocal* | *Real space* in the toolbar decides how every zone tool refines (`set_refinement_options
+  space=`; `refine space=` for one call). *Reciprocal* needs observed data and is greyed out without them.
+  In reciprocal space (an MTZ with F/SIGF or I/SIGI loaded, e.g. `refined.mtz`), the whole model goes into a
   TorchRef refinement and its full loss is minimised: the ML target against all reflections plus TorchRef's geometry
   restraints for the whole model. Only the zone's coordinates are given to the optimiser; B-factors and occupancies
   stay fixed, and every other atom still contributes to F_calc. The banner shows R and Rfree (start values in
@@ -39,9 +41,9 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   settles the zone); Enter accepts, Esc rejects. Fixed atoms never move. The first refinement of a model takes a few
   seconds to set up, later ones start at once while the atoms stay the same. *Update phases* computes new 2mFo-DFc
   and mFo-DFc from the current model (TorchRef, scaled and σA-weighted) and puts them in place of the shown maps of
-  that data set (`update_phases`). Without observed data (CCP4 maps only), or with the difference target, refinement
-  is a real-space fit to the refinement map (marked **R**), using TorchRef restraints for the moving residues and a
-  shell around them; the Refinement panel says which one is used.
+  that data set (`update_phases`). *Real space* fits the zone to the refinement map (marked **R**) with TorchRef
+  restraints for the moving residues and a shell around them; it is the only choice without observed data (CCP4 maps
+  only) and for the difference target. The Refinement panel says which one is used.
 - **Difference target.** Set the refinement target to *difference* (or *map + difference*). Moving atoms are then fitted so that the model's light-minus-dark density matches a difference map (WDF by default), with a fitted scale. The dark reference is D.pdb for TorchRef difference refinement, otherwise the residue's other alternative conformers, otherwise the starting coordinates. The banner shows the live difference CC.
 - **Repulsion.** Non-bonded repulsion is off by default, so you can pull atoms on top of each other. Tick *atoms repel* to switch it on.
 - **Building.** Alternative conformers, rotamers ranked by density, mutate, pepflip, adding residues at either terminus, renumbering, deleting, waters (W, or *Find water sites*), ions, ligands from a CIF that contains coordinates, occupancy/B, undo/redo, save.

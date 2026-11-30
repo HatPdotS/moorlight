@@ -149,6 +149,7 @@ class Session:
         self.annotations = {"labels": [], "distances": []}   # atom specs set through the API (kept in views / tour stops)
         self.remotes = remotes or Remotes()     # SSH file systems (host:/path), with a local cache of fetched files
         self._recip = None               # TorchRef refinement of a molecule against its data (reused while atoms are unchanged)
+        self.rsr_space = "reciprocal"    # chosen refinement space; reciprocal needs observed data and the map target
         self._data_cols = {}             # MTZ path -> observed-data columns ('F/SIGF', ...) or None
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
@@ -1752,7 +1753,23 @@ class Session:
             e = self._recip = RecipEngine(m, data, self.cif_paths)
         return e
 
-    def _start_rsr(self, m, idx, altloc=None, weight=None):
+    def _space(self, space=None):
+        """Refinement space for the next job: the given one, else the chosen one; reciprocal only where possible."""
+        chosen = space is None
+        space = space or self.rsr_space
+        if space not in ("reciprocal", "real"):
+            raise ValueError("space must be 'reciprocal' or 'real'")
+        if space == "reciprocal" and not self._reciprocal_available():
+            if chosen:                       # the switch says reciprocal but there are no data: real space (button greyed)
+                return "real"
+            raise ValueError("reciprocal-space refinement needs observed data (an MTZ with F/SIGF or I/SIGI) and the "
+                             "map target")
+        return space
+
+    def _reciprocal_available(self):
+        return self.rsr_target == "map" and self._recip_data()[0] is not None
+
+    def _start_rsr(self, m, idx, altloc=None, weight=None, space=None):
         from .rsr import RSRJob
         from .recip import RecipJob
         last = [0.0]
@@ -1764,15 +1781,14 @@ class Session:
                 self.broadcast({"type": "rsr_coords", "mol": m.id, "idx": job.moving_mol.tolist(),
                                 "xyz": np.round(job.moving_coords(), 3).ravel().tolist()})
 
-        if self.rsr_target == "map":
-            # reciprocal space whenever observed data are loaded: TorchRef's full loss (ML against all reflections +
-            # geometry of the whole model); only the zone's coordinates are given to the optimiser
+        if self._space(space) == "reciprocal":
+            # TorchRef's full loss (ML against all reflections + geometry of the whole model); only the zone's
+            # coordinates are given to the optimiser
             try:
                 eng = self._recip_engine(m)
             except Exception as e:
-                self.say(f"reciprocal-space refinement could not be set up ({type(e).__name__}: {e}); "
-                         "using the real-space fit")
-                eng = None
+                raise RuntimeError(f"reciprocal-space refinement could not be set up ({type(e).__name__}: {e}); "
+                                   "choose Real space to fit the map instead") from None
             if eng is not None:
                 job = RecipJob(eng, m, idx, altloc=altloc, on_update=on_update)
                 self.rsr = job
@@ -1823,17 +1839,19 @@ class Session:
             while self.rsr is job and not job.pulls:
                 time.sleep(0.03)
 
-    @command("Refine a residue range (or a sphere around one residue). With observed data loaded (an MTZ with "
-             "F/SIGF or I/SIGI) this is reciprocal-space refinement with TorchRef: the full loss (ML target against "
-             "all reflections plus geometry of the whole model), with only the zone's coordinates given to the "
-             "optimiser (B-factors and occupancies fixed). Without observed data, or with the difference target, it "
-             "is a real-space fit to the refinement map. With accept=false (default) the refinement stays live so "
-             "the user can pull atoms; call accept_refinement / reject_refinement afterwards.",
+    @command("Refine a residue range (or a sphere around one residue) in the chosen space (set_refinement_options "
+             "space=, or space= here). 'reciprocal' (needs observed data: an MTZ with F/SIGF or I/SIGI): TorchRef's full "
+             "loss (ML target against all reflections plus geometry of the whole model), with only the zone's "
+             "coordinates given to the optimiser (B-factors and occupancies fixed). 'real': a fit to the refinement "
+             "map with TorchRef restraints (also the difference target). With accept=false (default) the refinement "
+             "stays live so the user can pull atoms; call accept_refinement / reject_refinement afterwards.",
              {**RANGE, "altloc": ("string", "refine only this alternative conformer"),
               "sphere_radius": ("number", "instead of a range: refine all residues within this radius of 'start'"),
               "weight": ("number", "map weight of the real-space fit (default 60; not used in reciprocal space)"),
+              "space": ("string", "'reciprocal' or 'real' for this refinement (default: the chosen space)"),
               "accept": ("boolean", "accept automatically when converged"), **MOL})
-    def refine(self, chain, start, end=None, altloc=None, sphere_radius=None, weight=None, accept=False, mol=None):
+    def refine(self, chain, start, end=None, altloc=None, sphere_radius=None, weight=None, accept=False, mol=None,
+               space=None):
         self._require_no_rsr()
         m = self.mol(mol)
         end = start if end is None else end
@@ -1845,9 +1863,9 @@ class Session:
             idx = [i for i, k in enumerate(m.keys) if k[0] == chain and int(start) <= k[1] <= int(end)]
         if not idx:
             raise ValueError("nothing to refine")
-        job = self._start_rsr(m, idx, altloc, weight)
+        job = self._start_rsr(m, idx, altloc, weight, space=space)
         if accept:
-            st = job.run()
+            st = {"space": job.space, **job.run()}
             self.rsr = None
             m.checkpoint()
             job.apply()
@@ -1890,7 +1908,7 @@ class Session:
             self.rsr_thread.join(5)
         job.pulls.clear()
         st = job.run(max_steps=5)  # settle after the last pull
-        st = {k: v for k, v in st.items() if k != "terms"}
+        st = {"space": job.space, **{k: v for k, v in st.items() if k != "terms"}}
         job.mol.checkpoint()
         job.apply()
         self.push_model(job.mol)
@@ -1955,23 +1973,30 @@ class Session:
         return {"target": self.rsr_target, "weight": self.rsr_weight, "diff_weight": self.rsr_diff_weight,
                 "nonbonded": self.rsr_nonbonded, "refinement_map": self.refinement_map,
                 "diff_map": self.diff_map, "dark_model": self.dark_model,
-                "space": "reciprocal" if data and self.rsr_target == "map" else "real",
+                "space": self._space(), "space_choice": self.rsr_space,
+                "reciprocal_available": bool(data) and self.rsr_target == "map",
                 "data": os.path.basename(data) if data else None, "data_columns": cols}
 
     def push_rsr_settings(self):
         self.broadcast({"type": "rsr_settings", "settings": self.rsr_settings()})
 
-    @command("Real-space refinement settings. target: 'map' (fit atoms into the refinement map), "
+    @command("Refinement settings. space: 'reciprocal' (against the observed data; needs an MTZ with F/SIGF and the "
+             "map target) or 'real' (fit to the refinement map). target: 'map' (fit atoms into the refinement map), "
              "'difference' (fit the model's light-minus-dark difference density to a difference map such as "
              "WDF; dark reference = dark_model, else other altlocs of the residue, else starting coordinates) "
              "or 'both'. nonbonded: atoms repel each other (default off). dark_model 0 clears it.",
-             {"target": ("string", "map | difference | both"), "weight": ("number", "map weight (60)"),
+             {"space": ("string", "reciprocal | real"),
+              "target": ("string", "map | difference | both"), "weight": ("number", "map weight (60)"),
               "diff_weight": ("number", "difference weight (60)"), "nonbonded": ("boolean", "atoms repel"),
               "refinement_map": ("integer", "map id for the map target"),
               "diff_map": ("integer", "map id for the difference target"),
               "dark_model": ("integer", "molecule id of the dark state (0 = none)")})
     def set_refinement_options(self, target=None, weight=None, diff_weight=None, nonbonded=None,
-                               refinement_map=None, diff_map=None, dark_model=None):
+                               refinement_map=None, diff_map=None, dark_model=None, space=None):
+        if space is not None:
+            if space not in ("reciprocal", "real"):
+                raise ValueError("space must be reciprocal or real")
+            self.rsr_space = space
         if target is not None:
             if target not in ("map", "difference", "both"):
                 raise ValueError("target must be map, difference or both")
