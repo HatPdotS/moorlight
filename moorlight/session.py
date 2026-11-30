@@ -148,6 +148,8 @@ class Session:
         self.tour_index = -1
         self.annotations = {"labels": [], "distances": []}   # atom specs set through the API (kept in views / tour stops)
         self.remotes = remotes or Remotes()     # SSH file systems (host:/path), with a local cache of fetched files
+        self._recip = None               # TorchRef refinement of a molecule against its data (reused while atoms are unchanged)
+        self._data_cols = {}             # MTZ path -> observed-data columns ('F/SIGF', ...) or None
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
 
@@ -722,6 +724,7 @@ class Session:
             if self.diff_map is None and split_weight(f)[0] in ("WDF", "DF", "dF"):
                 self.diff_map = x.id
         self.push_maps()
+        self.push_rsr_settings()
         self.say(f"{os.path.basename(p)}: " + ", ".join(f"[{x.id}] {x.name}" for x in new))
         return [x.info() for x in new]
 
@@ -1720,17 +1723,38 @@ class Session:
         return "ok"
 
     # ========================================================= refinement
+    def _recip_data(self):
+        """MTZ with observed data (F/SIGF or I/SIGI) for reciprocal-space refinement: the refinement map's file first,
+        then any other loaded MTZ. Returns (path, columns) or (None, None)."""
+        from .recip import data_columns
+        order = ([self.maps[self.refinement_map]] if self.refinement_map in self.maps else []) + list(self.maps.values())
+        for x in order:
+            p = getattr(x, "path", None)
+            if not p or not p.lower().endswith(".mtz") or p.endswith("difference_data.mtz"):
+                continue
+            if p not in self._data_cols:
+                self._data_cols[p] = data_columns(p)
+            if self._data_cols[p]:
+                return p, self._data_cols[p]
+        return None, None
+
+    def _recip_engine(self, m):
+        """TorchRef refinement of molecule m against the observed data (None without data), built when needed."""
+        from .recip import RecipEngine
+        data, cols = self._recip_data()
+        if not data:
+            return None
+        e = self._recip
+        if e is None or not e.fits(m, data, self.cif_paths):
+            self.broadcast({"type": "status", "text": f"setting up TorchRef refinement of {m.name} against "
+                                                      f"{os.path.basename(data)} ({cols})…"})
+            self._recip = None
+            e = self._recip = RecipEngine(m, data, self.cif_paths)
+        return e
+
     def _start_rsr(self, m, idx, altloc=None, weight=None):
         from .rsr import RSRJob
-        use_map = self.rsr_target in ("map", "both")
-        use_diff = self.rsr_target in ("difference", "both")
-        xmap = self.maps.get(self.refinement_map) if (use_map and self.refinement_map) else None
-        dmap = self.maps.get(self.diff_map) if (use_diff and self.diff_map) else None
-        if use_diff and dmap is None:
-            raise ValueError("difference target needs a difference map (set one with set_refinement_options)")
-        if xmap is None and dmap is None:
-            self.say("warning: no refinement map set – regularising geometry only")
-        dark = self.molecules.get(self.dark_model) if self.dark_model not in (None, m.id) else None
+        from .recip import RecipJob
         last = [0.0]
 
         def on_update(job):
@@ -1740,12 +1764,53 @@ class Session:
                 self.broadcast({"type": "rsr_coords", "mol": m.id, "idx": job.moving_mol.tolist(),
                                 "xyz": np.round(job.moving_coords(), 3).ravel().tolist()})
 
+        if self.rsr_target == "map":
+            # reciprocal space whenever observed data are loaded: TorchRef's full loss (ML against all reflections +
+            # geometry of the whole model); only the zone's coordinates are given to the optimiser
+            try:
+                eng = self._recip_engine(m)
+            except Exception as e:
+                self.say(f"reciprocal-space refinement could not be set up ({type(e).__name__}: {e}); "
+                         "using the real-space fit")
+                eng = None
+            if eng is not None:
+                job = RecipJob(eng, m, idx, altloc=altloc, on_update=on_update)
+                self.rsr = job
+                self.broadcast({"type": "rsr_start", "mol": m.id, "idx": job.moving_mol.tolist(), "altloc": job.altloc,
+                                "space": "reciprocal"})
+                return job
+        use_map = self.rsr_target in ("map", "both")
+        use_diff = self.rsr_target in ("difference", "both")
+        xmap = self.maps.get(self.refinement_map) if (use_map and self.refinement_map) else None
+        dmap = self.maps.get(self.diff_map) if (use_diff and self.diff_map) else None
+        if use_diff and dmap is None:
+            raise ValueError("difference target needs a difference map (set one with set_refinement_options)")
+        if xmap is None and dmap is None:
+            self.say("warning: no refinement map set – regularising geometry only")
+        dark = self.molecules.get(self.dark_model) if self.dark_model not in (None, m.id) else None
         job = RSRJob(m, xmap, idx, weight=weight or self.rsr_weight, altloc=altloc,
                      cif_paths=self.cif_paths, on_update=on_update, nonbonded=self.rsr_nonbonded,
                      diff_map=dmap, diff_weight=self.rsr_diff_weight, dark_mol=dark)
+        job.space = "real"
         self.rsr = job
-        self.broadcast({"type": "rsr_start", "mol": m.id, "idx": job.moving_mol.tolist(), "altloc": job.altloc})
+        self.broadcast({"type": "rsr_start", "mol": m.id, "idx": job.moving_mol.tolist(), "altloc": job.altloc,
+                        "space": "real"})
         return job
+
+    @staticmethod
+    def _refine_summary(st):
+        if st.get("space") == "reciprocal":
+            msg = (f"R {st['r_work_start']:.4f} → {st['r_work']:.4f}, Rfree {st['r_free_start']:.4f} → {st['r_free']:.4f}"
+                   f", bond rmsd {st.get('bond_rmsd', 0):.3f} Å")
+        else:
+            msg = f"real-space fit: bond rmsd {st.get('bond_rmsd', 0):.3f} Å"
+            if "mean_density_sigma" in st:
+                msg += f", density {st['mean_density_sigma']:.2f}σ"
+            if "diff_cc" in st:
+                msg += f", difference CC {st['diff_cc']:.2f}"
+        if "max_shift" in st:
+            msg += f", max shift {st['max_shift']:.2f} Å"
+        return msg
 
     def _rsr_loop(self, job):
         while self.rsr is job:
@@ -1758,12 +1823,15 @@ class Session:
             while self.rsr is job and not job.pulls:
                 time.sleep(0.03)
 
-    @command("Real-space refine a residue range (or a sphere around one residue) against the refinement map "
-             "using TorchRef geometry restraints. With accept=false (default) the refinement stays live so the "
-             "user can pull atoms; call accept_refinement / reject_refinement afterwards.",
+    @command("Refine a residue range (or a sphere around one residue). With observed data loaded (an MTZ with "
+             "F/SIGF or I/SIGI) this is reciprocal-space refinement with TorchRef: the full loss (ML target against "
+             "all reflections plus geometry of the whole model), with only the zone's coordinates given to the "
+             "optimiser (B-factors and occupancies fixed). Without observed data, or with the difference target, it "
+             "is a real-space fit to the refinement map. With accept=false (default) the refinement stays live so "
+             "the user can pull atoms; call accept_refinement / reject_refinement afterwards.",
              {**RANGE, "altloc": ("string", "refine only this alternative conformer"),
               "sphere_radius": ("number", "instead of a range: refine all residues within this radius of 'start'"),
-              "weight": ("number", "map weight (default 60)"),
+              "weight": ("number", "map weight of the real-space fit (default 60; not used in reciprocal space)"),
               "accept": ("boolean", "accept automatically when converged"), **MOL})
     def refine(self, chain, start, end=None, altloc=None, sphere_radius=None, weight=None, accept=False, mol=None):
         self._require_no_rsr()
@@ -1785,14 +1853,15 @@ class Session:
             job.apply()
             self.push_model(m)
             self.broadcast({"type": "rsr_end"})
-            self.say(f"refined {chain}/{start}-{end}: bond rmsd {st.get('bond_rmsd', 0):.3f} Å, "
-                     f"density {st.get('mean_density_sigma', 0):.2f}σ, max shift {st.get('max_shift', 0):.2f} Å")
+            self.say(f"refined {chain}/{start}-{end}: {self._refine_summary(st)}")
             return st
         self.rsr_thread = threading.Thread(target=self._rsr_loop, args=(job,), daemon=True)
         self.rsr_thread.start()
+        where = ("in reciprocal space against " + os.path.basename(job.engine.data_path) if job.space == "reciprocal"
+                 else "by real-space fit")
         self.say(f"refining {len(job.moving_mol)} atoms ({chain}/{start}-{end}{' alt ' + job.altloc if job.altloc else ''})"
-                 f" – drag atoms to pull, Enter accepts, Esc rejects")
-        return {"moving_atoms": len(job.moving_mol), "restraint_build_s": round(job.build_time, 2)}
+                 f" {where} – drag atoms to pull, Enter accepts, Esc rejects")
+        return {"moving_atoms": len(job.moving_mol), "space": job.space, "setup_s": round(job.build_time, 2)}
 
     def refine_atoms(self, idx, altloc=None):
         """UI entry: refine the residues containing these atom indices."""
@@ -1810,7 +1879,7 @@ class Session:
         if job is not None:
             job.set_pull(int(atom), xyz)
 
-    @command("Accept the running real-space refinement.")
+    @command("Accept the running refinement.")
     def accept_refinement(self):
         job = self.rsr
         if job is None:
@@ -1820,21 +1889,56 @@ class Session:
         if self.rsr_thread:
             self.rsr_thread.join(5)
         job.pulls.clear()
-        job.run(max_steps=5)  # settle after the last pull
-        st = job.geometry_stats()
+        st = job.run(max_steps=5)  # settle after the last pull
+        st = {k: v for k, v in st.items() if k != "terms"}
         job.mol.checkpoint()
         job.apply()
         self.push_model(job.mol)
         self.broadcast({"type": "rsr_end"})
-        msg = f"accepted: bond rmsd {st.get('bond_rmsd', 0):.3f} Å"
-        if "mean_density_sigma" in st:
-            msg += f", density {st['mean_density_sigma']:.2f}σ"
-        if "diff_cc" in st:
-            msg += f", difference CC {st['diff_cc']:.2f}"
-        self.say(msg)
+        self.say("accepted: " + self._refine_summary(st))
         return st
 
-    @command("Reject the running real-space refinement.")
+    @command("Update phases: compute new 2mFo-DFc and mFo-DFc maps from the current model with TorchRef (scaled to "
+             "the observed data, sigma-A weighted) and put them in place of the shown maps from that data set, keeping "
+             "their levels and colours. Use after rebuilding or refining so the maps carry the model's phases. Needs an "
+             "MTZ with observed data (F/SIGF or I/SIGI).", {**MOL})
+    def update_phases(self, mol=None):
+        self._require_no_rsr()
+        m = self.mol(mol)
+        eng = self._recip_engine(m)
+        if eng is None:
+            raise ValueError("updating phases needs an MTZ with observed data (F/SIGF or I/SIGI) loaded")
+        eng.sync(m)
+        d = os.path.join(self.workdir, ".moorlight", "phases")
+        os.makedirs(d, exist_ok=True)
+        out = os.path.join(d, os.path.splitext(m.name)[0] + "_phases.mtz")
+        eng.write_map_coefficients(out)
+        rw, rf = eng.rfactors()
+        mtz = gemmi.read_mtz_file(out)
+        mine = [x for x in self.maps.values() if getattr(x, "path", None) == eng.data_path and x.f]
+        main = {"2fofc": ("FWT", "2FOFCWT", "2FOFCWT_no_fill", "FWT_fill"), "diff": ("DELFWT", "FOFCWT")}
+        done = []
+        for kind, f, phi, label in (("2fofc", "FWT", "PHWT", "2mFo-DFc"), ("diff", "DELFWT", "PHDELWT", "mFo-DFc")):
+            cands = [x for x in mine if x.kind == kind]
+            x = next((x for x in cands if x.id == self.refinement_map and kind == "2fofc"), None) \
+                or next((x for x in cands if x.f in main[kind]), None) \
+                or next((x for x in cands if x.visible), None)
+            new = XMap.from_mtz(mtz, f, phi, kind, label if x is None else x.name, os.path.basename(out),
+                                self.sample_rate, d_min=None if x is None else x.d_min)
+            if x is None:                      # nothing from this data set shown yet: add the map
+                new.path, new.visible = out, True
+                self.maps[new.id] = new
+                x = new
+            else:
+                x.grid, x.resolution = new.grid, new.resolution
+            done.append(f"[{x.id}] {x.name}")
+        self.push_maps()
+        self.broadcast({"type": "maps_changed"})
+        self.say(f"phases updated from {m.name}: R {rw:.4f}, Rfree {rf:.4f}; " + ", ".join(done) +
+                 f" recomputed (coefficients in {out})")
+        return {"r_work": rw, "r_free": rf, "maps": done, "mtz": out}
+
+    @command("Reject the running refinement.")
     def reject_refinement(self):
         job = self.rsr
         if job is None:
@@ -1847,9 +1951,12 @@ class Session:
         return "rejected"
 
     def rsr_settings(self):
+        data, cols = self._recip_data()
         return {"target": self.rsr_target, "weight": self.rsr_weight, "diff_weight": self.rsr_diff_weight,
                 "nonbonded": self.rsr_nonbonded, "refinement_map": self.refinement_map,
-                "diff_map": self.diff_map, "dark_model": self.dark_model}
+                "diff_map": self.diff_map, "dark_model": self.dark_model,
+                "space": "reciprocal" if data and self.rsr_target == "map" else "real",
+                "data": os.path.basename(data) if data else None, "data_columns": cols}
 
     def push_rsr_settings(self):
         self.broadcast({"type": "rsr_settings", "settings": self.rsr_settings()})
