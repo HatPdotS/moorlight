@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- **Delete one thing after another:** the Delete tool stays on after a deletion, like Fix atoms and Distance, until Esc
+  or Delete again; Shift-click deletes an atom, Alt-click a side chain, Undo restores.
 - **Ribbon and quick access:** the toolbar's 27 buttons become an Office-style ribbon: tabs *File*, *Build*, *Refine*
   and *Figure* whose tools are shown as buttons in captioned groups (Residue, Chain, Add; Space, Refine, Restraints,
   Maps; Measure, Figure), each with its key; the tab holding the active tool is lit. Double-click a tab to collapse the

@@ -1103,7 +1103,7 @@ const TOOL_HELP = {
   flip: "Pepflip: click an atom of residue i (flips peptide i/i+1)",
   add_residue: "Add residue: click an atom of the terminal residue",
   fix: "Fix atoms: click atoms to toggle (Shift-click: whole residue)",
-  delete: "Delete: click a residue (Shift: atom only, Alt: side chain only)",
+  delete: "Delete: click residues one after another (Shift: atom only, Alt: side chain only; Undo restores)",
   distance: "Distance: click two atoms",
 };
 function setTool(t) {
@@ -1254,7 +1254,7 @@ async function onAtomClick(p, e) {
       const fix = !mol.fixed.has(p.idx);
       send({ type: "fix", idx, fix });
     } else if (tool === "delete") {
-      setTool(null);
+      S.toolClicks = [];            // stays on: delete one thing after another until Esc or Delete again
       if (e.shiftKey) await cmd("delete", { chain: r.chain, start: r.resseq, atom: S.mols.get(p.mol).data.atoms[p.idx][4], mol: p.mol });
       else if (e.altKey) await cmd("delete", { chain: r.chain, start: r.resseq, side_chain_only: true, mol: p.mol });
       else await cmd("delete", { chain: r.chain, start: r.resseq, mol: p.mol });
