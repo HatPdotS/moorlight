@@ -163,7 +163,7 @@ function onServer(m) {
     case "slice": applySlice(m); break;
     case "figure_preview": setPreview(m.on, m.radius); break;
     case "figure_dir": S.figureDir = m.dir; break;
-    case "ui": setQuickTools(m.quick_tools); break;
+    case "ui": if (m.quick_tools) setQuickTools(m.quick_tools); if ("ribbon_collapsed" in m || m.ribbon_tab) applyRibbon(m); break;
     case "annotate": annotate(m); break;
     case "tour": renderTour(m); break;
     case "log": addLog(m.text); break;
@@ -310,8 +310,8 @@ function applyDisplay(id, d) {
 function renderUndo() {
   const d = S.mols.get(S.activeMol)?.data;
   const u = d?.undo ?? 0, r = d?.redo ?? 0;
-  $("#btn-undo").textContent = u ? `↶ Undo (${u})` : "↶ Undo";
-  $("#btn-redo").textContent = r ? `↷ Redo (${r})` : "↷ Redo";
+  $("#btn-undo").textContent = u ? `↶ ${u}` : "↶";          // compact in the quick access row; the count is the undo depth
+  $("#btn-redo").textContent = r ? `↷ ${r}` : "↷";
   $("#btn-undo").disabled = !u && !S.rsr;
   $("#btn-redo").disabled = !r;
 }
@@ -1110,79 +1110,95 @@ function setTool(t) {
   S.tool = S.tool === t ? null : t;
   S.toolClicks = [];
   document.querySelectorAll("#toolbar [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === S.tool));
-  document.querySelectorAll("#menubar .menu").forEach((m) =>      // the menu holding the active tool is lit
-    m.classList.toggle("has-active", !!S.tool && !!m.querySelector(`[data-tool="${S.tool}"]`)));
+  document.querySelectorAll("#ribbon-tabs [data-rtab]").forEach((t) =>      // the tab holding the active tool is lit
+    t.classList.toggle("has-active", !!S.tool && !!$(`#rp-${t.dataset.rtab} [data-tool="${S.tool}"]`)));
+  if (S.tool) ribbonPeek(false);       // a collapsed ribbon's open band closes once a tool is picked
   const mb = $("#mode-banner");
   if (S.tool) { mb.textContent = TOOL_HELP[S.tool] + "  ·  Esc cancels"; mb.classList.remove("hidden"); }
   else mb.classList.add("hidden");
 }
-document.querySelectorAll("#menubar [data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+document.querySelectorAll("#ribbon [data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
 
-// ------------------------------------------------------------- menu bar and quick bar
-// Menu items keep the buttons' ids and data-tool, so every handler above applies to them. A quick-bar button stands in
-// for a menu item (data-q key): a tool is set directly, any other item is clicked. The quick bar is a per-user setting
-// on the server (set_quick_tools, ~/.moorlight/ui.json), the same in every viewer.
-const MENU = { open: null };
-function closeMenus() {
-  document.querySelectorAll("#menubar .menu.open").forEach((m) => {
-    m.classList.remove("open");
-    m.querySelector(".menu-title").setAttribute("aria-expanded", "false");
+// ------------------------------------------------------------- ribbon and quick access
+// Office-style: tabs in the top row, the selected tab's tools as captioned groups in the band below. Ribbon buttons keep
+// the toolbar's ids and data-tool, so every handler above applies to them. Quick access (top row, after undo/redo) holds
+// the tools the user adds with a right-click; a quick button sets its tool or clicks its ribbon button. The quick tools,
+// the last tab and whether the ribbon is collapsed are per-user settings on the server (~/.moorlight/ui.json), the same
+// in every viewer.
+const RIB = { tab: "refine", collapsed: false, peek: false };
+function showTab(name) {
+  RIB.tab = name;
+  document.querySelectorAll("#ribbon-tabs [data-rtab]").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.rtab === name)));
+  document.querySelectorAll("#ribbon .rpanel").forEach((p) => (p.hidden = p.id !== `rp-${name}`));
+}
+function ribbonPeek(on) {
+  RIB.peek = on && RIB.collapsed;
+  $("#toolbar").classList.toggle("peek", RIB.peek);
+}
+function applyRibbon(ui) {
+  if (ui?.ribbon_tab && $(`#rp-${ui.ribbon_tab}`)) showTab(ui.ribbon_tab);
+  RIB.collapsed = !!ui?.ribbon_collapsed;
+  $("#toolbar").classList.toggle("collapsed", RIB.collapsed);
+  ribbonPeek(false);
+  resize?.();
+}
+document.querySelectorAll("#ribbon-tabs [data-rtab]").forEach((t) => {
+  t.addEventListener("click", () => {
+    const same = t.dataset.rtab === RIB.tab;
+    showTab(t.dataset.rtab);
+    if (RIB.collapsed) ribbonPeek(!(same && RIB.peek));
+    else if (!same) cmd("set_ribbon", { tab: t.dataset.rtab }).catch(() => {});
   });
-  MENU.open = null;
-}
-function openMenu(m) {
-  closeMenus();
-  m.classList.add("open");
-  m.querySelector(".menu-title").setAttribute("aria-expanded", "true");
-  MENU.open = m;
-}
-document.querySelectorAll("#menubar .menu").forEach((m) => {
-  const title = m.querySelector(".menu-title");
-  title.addEventListener("click", (e) => { e.stopPropagation(); MENU.open === m ? closeMenus() : openMenu(m); });
-  title.addEventListener("mouseenter", () => { if (MENU.open && MENU.open !== m) openMenu(m); });   // slide along an open bar
-  m.querySelector(".menu-pop").addEventListener("click", (e) => { if (!e.target.closest(".pin")) closeMenus(); });
-});
-document.addEventListener("mousedown", (e) => { if (MENU.open && !e.target.closest("#menubar")) closeMenus(); });
-// each item: its label, its key, and a pin for the quick bar
-document.querySelectorAll("#menubar [data-q]").forEach((b) => {
-  const label = b.textContent;
-  b.textContent = "";
-  b.insertAdjacentHTML("beforeend", `<span class="lbl"></span>${b.dataset.key ? `<kbd>${b.dataset.key}</kbd>` : ""}` +
-    `<span class="pin" role="button" title="Pin to the quick bar">☆</span>`);
-  b.querySelector(".lbl").textContent = label;
-  b.querySelector(".pin").addEventListener("click", (e) => {
-    e.stopPropagation(); e.preventDefault();
-    const q = S.quickTools.includes(b.dataset.q) ? S.quickTools.filter((k) => k !== b.dataset.q) : [...S.quickTools, b.dataset.q];
-    cmd("set_quick_tools", { tools: q });
+  t.addEventListener("dblclick", () => {            // Office: double-click a tab collapses or expands the ribbon
+    showTab(t.dataset.rtab);
+    cmd("set_ribbon", { collapsed: !RIB.collapsed, tab: t.dataset.rtab }).catch(() => {});
   });
 });
+// a collapsed ribbon's band closes after a plain button (not the space switch) and on a click elsewhere
+$("#ribbon").addEventListener("click", (e) => { if (e.target.closest("button[id^='btn-']")) ribbonPeek(false); });
+document.addEventListener("mousedown", (e) => {
+  if (RIB.peek && !e.target.closest("#toolbar")) ribbonPeek(false);
+  if (!e.target.closest("#qa-menu")) $("#qa-menu").classList.add("hidden");
+});
+// key hints on the buttons
+document.querySelectorAll("#ribbon [data-key]").forEach((b) => b.insertAdjacentHTML("beforeend", `<kbd>${b.dataset.key}</kbd>`));
+
+// right-click: add to / remove from quick access
+function qaMenu(e, key) {
+  e.preventDefault();
+  const on = S.quickTools.includes(key), m = $("#qa-menu"), act = $("#qa-menu-act");
+  act.textContent = on ? "Remove from quick access" : "Add to quick access";
+  act.onclick = () => {
+    m.classList.add("hidden");
+    cmd("set_quick_tools", { tools: on ? S.quickTools.filter((k) => k !== key) : [...S.quickTools, key] });
+  };
+  const tb = $("#toolbar").getBoundingClientRect();
+  m.style.left = `${Math.min(e.clientX - tb.left, tb.width - 190)}px`;
+  m.style.top = `${e.clientY - tb.top + 4}px`;
+  m.classList.remove("hidden");
+}
+document.querySelectorAll("#ribbon [data-q]").forEach((b) => b.addEventListener("contextmenu", (e) => qaMenu(e, b.dataset.q)));
 S.quickTools = [];
 function setQuickTools(list) {
-  S.quickTools = (list || []).filter((k) => document.querySelector(`#menubar [data-q="${k}"]`));
+  S.quickTools = (list || []).filter((k) => document.querySelector(`#ribbon [data-q="${k}"]`));
   const bar = $("#quickbar");
   bar.innerHTML = "";
   for (const k of S.quickTools) {
-    const item = document.querySelector(`#menubar [data-q="${k}"]`);
+    const item = document.querySelector(`#ribbon [data-q="${k}"]`);
     const b = document.createElement("button");
-    b.textContent = item.dataset.label || item.querySelector(".lbl").textContent;
-    b.title = `${item.title || b.textContent}${item.dataset.key ? ` (${item.dataset.key})` : ""} · right-click: remove from the quick bar`;
+    b.textContent = item.dataset.label || item.textContent;
+    b.title = `${item.title || b.textContent}${item.dataset.key ? ` (${item.dataset.key})` : ""} · right-click: remove from quick access`;
     b.dataset.for = k;
     if (item.dataset.tool) { b.dataset.tool = item.dataset.tool; b.classList.toggle("active", item.dataset.tool === S.tool); }
     b.addEventListener("click", () => (item.dataset.tool ? setTool(item.dataset.tool) : item.click()));
-    b.addEventListener("contextmenu", (e) => { e.preventDefault(); cmd("set_quick_tools", { tools: S.quickTools.filter((x) => x !== k) }); });
+    b.addEventListener("contextmenu", (e) => qaMenu(e, k));
     bar.appendChild(b);
   }
-  document.querySelectorAll("#menubar [data-q]").forEach((it) => {
-    const pin = it.querySelector(".pin"), on = S.quickTools.includes(it.dataset.q);
-    pin.textContent = on ? "★" : "☆";
-    pin.classList.toggle("on", on);
-    pin.title = on ? "Remove from the quick bar" : "Pin to the quick bar";
-  });
   syncQuickStates();
 }
-function syncQuickStates() {     // a quick button shows what its menu item shows: disabled, pressed (Preview)
+function syncQuickStates() {     // a quick button shows what its ribbon button shows: disabled, pressed (Preview)
   for (const b of $("#quickbar").children) {
-    const item = document.querySelector(`#menubar [data-q="${b.dataset.for}"]`);
+    const item = document.querySelector(`#ribbon [data-q="${b.dataset.for}"]`);
     if (!item) continue;
     b.disabled = item.disabled;
     if (item.hasAttribute("aria-pressed")) {
@@ -1191,7 +1207,7 @@ function syncQuickStates() {     // a quick button shows what its menu item show
     }
   }
 }
-new MutationObserver(syncQuickStates).observe($("#menubar"), { subtree: true, attributes: true, attributeFilter: ["disabled", "aria-pressed"] });
+new MutationObserver(syncQuickStates).observe($("#ribbon"), { subtree: true, attributes: true, attributeFilter: ["disabled", "aria-pressed"] });
 
 async function onAtomClick(p, e) {
   S.clicked = p;
@@ -1679,7 +1695,9 @@ $("#goto").addEventListener("keydown", (e) => { if (e.key === "Enter") gotoText(
 
 // --------------------------------------------------------------- keyboard
 window.addEventListener("keydown", async (e) => {
-  if (MENU.open && e.key === "Escape") { closeMenus(); return; }   // Esc closes an open menu first
+  if (e.key === "Escape" && (RIB.peek || !$("#qa-menu").classList.contains("hidden"))) {   // Esc closes an open band first
+    ribbonPeek(false); $("#qa-menu").classList.add("hidden"); return;
+  }
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key;
@@ -2552,6 +2570,7 @@ async function init() {
   if (st.figure_preview) setPreview(true);
   S.figureDir = st.figure_dir || "";
   setQuickTools(st.ui?.quick_tools);
+  applyRibbon(st.ui);
   renderMolList();
   connect();
   setTimeout(pushView, 500);   // the server learns this tab's zoom, slab and rotation

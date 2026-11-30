@@ -82,12 +82,15 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   writes a PyMOL script with the same view, levels and carving.
 - **Claude tab.** A chat running headless Claude Code with every viewer command as a tool. Each message carries your current view (visible maps and levels, centre, selected atoms), so "this map" means what you're looking at. Claude can take screenshots of the view. The *shell* box lets it run commands such as TorchRef refinements; it's off by default.
 
-**Menus and the quick bar.** The toolbar is a menu bar: *File* (open, save model, save session), *Build* (alternative
-conformer, rotamers, mutate, pepflip, add residue, delete, renumber; and water, ion or ligand at the screen centre),
-*Refine* (triple, zone, sphere, fix atoms, update phases) and *Figure* (distance, preview, figure). Each menu item shows
-its key. Next to the menus is a quick bar of tools as buttons: pin a tool with ☆ in its menu, right-click a quick
-button to remove it. The quick bar is kept for you in `~/.moorlight/ui.json` (`set_quick_tools`), so every viewer
-shows the same one. The *Reciprocal* | *Real space* switch, undo, redo, help and the panel toggle stay on the right.
+**Ribbon and quick access.** The toolbar is an Office-style ribbon. The tabs *File* (open, save model, save session),
+*Build* (residue: alternative conformer, rotamers, mutate, pepflip; chain: add residue, delete, renumber; water, ion or
+ligand at the screen centre), *Refine* (the *Reciprocal* | *Real space* switch; triple, zone, sphere; fix atoms; update
+phases) and *Figure* (distance; preview, figure) show their tools as buttons in captioned groups below the tab row, each
+with its key. The tab holding the active tool is lit. Double-click a tab to collapse the ribbon to its tab row; a tab
+then opens its tools over the view until you pick one. The quick access row (top left) holds undo, redo and the tools
+you add with a right-click on a ribbon button (right-click a quick button to remove it). Quick tools, the last tab and
+the collapsed state are kept for you in `~/.moorlight/ui.json` (`set_quick_tools`, `set_ribbon`), so every viewer opens
+the same way.
 
 **Mouse, trackpad or touch.** The viewer tells from what you use which controls apply. A mouse gets the Coot-style
 controls (left drag rotates, middle or Ctrl/⌘ drag translates, right drag zooms, one wheel notch = 0.1 σ). A trackpad

@@ -106,7 +106,7 @@ class App:
             "slice": s.slice,
             "figure_preview": s.preview is not None,
             "figure_dir": s.figure_folder(),
-            "ui": {"quick_tools": s.quick_tools()},
+            "ui": s.ui_prefs(),
             "tour": {"title": s.tour["title"], "index": s.tour_index,
                      "stops": [{"name": st.get("name", ""), "text": st.get("text", "")} for st in s.tour["stops"]]},
             "rsr": None if s.rsr is None else {"mol": s.rsr.mol.id, "idx": s.rsr.moving_mol.tolist()},
