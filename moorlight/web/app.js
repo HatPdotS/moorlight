@@ -1054,12 +1054,15 @@ let wheelLevel = null;         // unrounded level while scrolling on a trackpad,
 el.addEventListener("wheel", (e) => {
   e.preventDefault();
   const now = performance.now();
+  // Learn the device from every scroll event, also the ones ignored below: a two-finger click-drag can be the first
+  // trackpad gesture after the page loads, and it has to pan, not zoom as a mouse right-drag does. Scrolling during a
+  // right-button drag is that gesture.
+  const k = drag && drag.button === 2 && !e.ctrlKey ? "trackpad" : wheelKind(e);
+  if (k) detected(k, k === "trackpad" ? "two-finger scroll" : "mouse wheel");
   if (!e.ctrlKey && (drag || now < wheelQuietUntil)) {   // the dragging fingers, or their momentum: not a level change
     wheelQuietUntil = Math.max(wheelQuietUntil, now + WHEEL_GAP_MS);
     return;
   }
-  const k = wheelKind(e);
-  if (k) detected(k, k === "trackpad" ? "two-finger scroll" : "mouse wheel");
   if (e.ctrlKey) {             // pinch on a trackpad; Ctrl+wheel with a mouse
     setZoom(S.zoom * Math.exp(e.deltaY * (INPUT.kind === "mouse" ? 0.002 : 0.01)));
     pushView();
