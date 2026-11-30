@@ -886,7 +886,7 @@ function endRSR() {
 // the wheel events; the choice can be fixed in the help (?).
 const el = renderer.domElement;
 const INPUT = { kind: "mouse", forced: null };
-const TRACKPAD_LEVEL_RATE = 0.0007;  // level factor exp(-rate * finger travel in px): a 500 px swipe ~ 1.4x
+const TRACKPAD_LEVEL_RATE = 0.00105;  // level factor exp(-rate * finger travel in px): a 500 px swipe ~ 1.7x
 try {
   const f = localStorage.getItem("moorlight-input");
   if (["mouse", "trackpad", "touch"].includes(f)) INPUT.forced = f;
