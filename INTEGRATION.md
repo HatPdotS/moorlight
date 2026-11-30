@@ -33,10 +33,22 @@ Rules:
 | 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
 | 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`) and pinned observed data (`set_refinement_options data= columns=`) | `exp/session-manifest` (1951a15, from `exp/gpu-device`), main checkout `/Users/peter/Desktop/moorlight` | committed, smoke 10/10; merge waits for neutral examples in README and `manifest.py` (they named the unpublished project) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
-| 8 | Input controls (viewer UI: `app.js`, `index.html`, `style.css`) | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress (third fork, `local_7d7f243e`); must merge the current `dev` first: it touches the toolbar files the space switch changed | – |
+| 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
 
 Sessions and their places: the main checkout belongs to the session-manifest work; every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
+
+**Running a worktree's own code.** The `.venv` in the main checkout installs Moorlight in editable mode from the main
+checkout, and `.claude/launch.json` there starts that copy. A viewer started that way (or with plain `moorlight`) from a
+worktree runs the main checkout's code, not the worktree's. To run the worktree's code, put it first on the path and
+pick a free port (8799 and 8800 belong to viewers the user is working in; never restart those without asking):
+
+```bash
+PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
+```
+
+Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd` and the MCP tools follow; pass
+`--url http://127.0.0.1:<port>/` to `moorlight cmd` to reach a particular one.
 
 ## What each feature adds (the surface to keep consistent)
 
@@ -101,3 +113,4 @@ worktree under `.claude/worktrees/`; the integration session works in `.claude/w
   on HEWL (Metal).
 - 2026-11-30 — integrated 7 (fix-molecule-checkbox, PR #7) into `dev`; one-line conflict with the SSH tooltip, both kept.
 - 2026-11-30 — reviewed 6 (exp/session-manifest 1951a15, incl. the observed-data column fix): smoke 10/10; held for neutral examples (README, manifest.py named the unpublished project). Tours vs manifests: the manifest session proposes one format (tour_save writes a manifest with tour.stops; tour_load an alias of load_session); waiting for the user.
+- 2026-11-30 — recorded 8 (input controls, front end only) and how to run a worktree's own viewer: a preview started from a worktree had picked up the main checkout's launch.json and code.
