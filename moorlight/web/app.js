@@ -643,18 +643,29 @@ function applyMapVisibility() {
 }
 
 let contourTimer = null, contourBusy = false;
+// Contours follow a change after 120 ms of quiet, but at least every CONTOUR_EVERY ms while changes keep coming
+// (a trackpad scroll or pan is a stream of events: a plain debounce would not redraw until the stream stops).
+const CONTOUR_EVERY = 150;
+let contourStarted = -1e9;
 function scheduleContour(now = false) {
   clearTimeout(contourTimer);
-  contourTimer = setTimeout(contourAll, now ? 0 : 120);
+  const due = now || performance.now() - contourStarted > CONTOUR_EVERY;
+  contourTimer = setTimeout(contourAll, due ? 0 : 120);
 }
+let contourAgain = false;      // a change arrived while contouring: run once more when done
 async function contourAll() {
-  if (contourBusy) { scheduleContour(); return; }
+  if (contourBusy) { contourAgain = true; return; }
   contourBusy = true;
+  contourAgain = false;
+  contourStarted = performance.now();
   try {   // all visible maps at once: the server contours them in parallel
     const todo = [...S.maps].filter(([id, m]) => m.info.visible && SLICE.style !== "slice" &&
       !(m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5 && m.lastLevel === m.info.level_sigma));
     await Promise.all(todo.map(([id]) => contourMap(id)));
-  } finally { contourBusy = false; }
+  } finally {
+    contourBusy = false;
+    if (contourAgain) scheduleContour();   // a change arrived meanwhile (e.g. a scroll still going on)
+  }
 }
 async function contourMap(id) {
   const m = S.maps.get(id);
@@ -867,16 +878,89 @@ function endRSR() {
   redraw();
 }
 
-// ------------------------------------------------------------------- mouse
+// ------------------------------------------------------------------- input
+// Three control schemes. A mouse keeps Moorlight's Coot-style controls. A trackpad and a touch screen get the
+// controls of shared pages: on a trackpad two-finger scroll sets the level (in proportion to the finger travel),
+// pinch zooms, two-finger click-drag pans; on a touch screen one finger rotates, two fingers pinch and pan, tap is a
+// click and double-tap centres. Pointer events say "mouse" for a trackpad too, so trackpad vs mouse is told from
+// the wheel events; the choice can be fixed in the help (?).
 const el = renderer.domElement;
-let drag = null;
+const INPUT = { kind: "mouse", forced: null };
+const TRACKPAD_LEVEL_RATE = 0.0007;  // level factor exp(-rate * finger travel in px): a 500 px swipe ~ 1.4x
+try {
+  const f = localStorage.getItem("moorlight-input");
+  if (["mouse", "trackpad", "touch"].includes(f)) INPUT.forced = f;
+} catch { /* storage blocked */ }
+INPUT.kind = INPUT.forced || (matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
+const INPUT_HINT = {
+  mouse: "Mouse controls: left drag rotates, middle or Ctrl/⌘ drag pans, right drag zooms, the wheel sets the ● map level",
+  trackpad: "Trackpad controls: drag rotates, two-finger click-drag or ⌘ drag pans, pinch zooms, two-finger scroll sets the ● map level",
+  touch: "Touch controls: one finger rotates, two fingers pinch to zoom and move to pan, tap labels, double-tap centres",
+};
+function setInput(kind, why) {
+  if (INPUT.kind === kind) return;
+  INPUT.kind = kind;
+  renderInputHelp();
+  status(INPUT_HINT[kind] + (why ? ` (${why})` : ""));
+}
+const detected = (kind, why) => { if (!INPUT.forced) setInput(kind, why); };
+function wheelKind(e) {
+  if (e.ctrlKey) return null;                        // pinch on a trackpad or Ctrl+wheel with a mouse: zoom in both
+  if (e.deltaMode !== 0) return "mouse";             // line or page steps
+  if (e.deltaX !== 0 || !Number.isInteger(e.deltaY)) return "trackpad";
+  if (e.wheelDeltaY) {                               // Chromium/WebKit legacy value
+    if (e.wheelDeltaY === -3 * e.deltaY) return "trackpad";
+    if (e.wheelDeltaY % 120 === 0) return "mouse";   // wheel notches (also Safari's small accelerated ones)
+  }
+  return Math.abs(e.deltaY) >= 50 ? "mouse" : "trackpad";   // a notch is ~100 px; finger scrolling comes in small steps
+}
+function renderInputHelp() {
+  document.querySelectorAll("#help tbody[data-input]").forEach((tb) => tb.classList.toggle("hidden", tb.dataset.input !== INPUT.kind));
+  document.querySelectorAll("#input-choice button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.input === (INPUT.forced || "auto"))));
+  const auto = $("#input-choice button[data-input='auto']");
+  if (auto) auto.textContent = INPUT.forced ? "Auto" : `Auto (${INPUT.kind})`;
+}
+document.querySelectorAll("#input-choice button").forEach((b) => b.addEventListener("click", (e) => {
+  e.stopPropagation();                               // the help closes on a click anywhere else
+  INPUT.forced = b.dataset.input === "auto" ? null : b.dataset.input;
+  try { if (INPUT.forced) localStorage.setItem("moorlight-input", INPUT.forced); else localStorage.removeItem("moorlight-input"); }
+  catch { /* storage blocked */ }
+  if (INPUT.forced) INPUT.kind = INPUT.forced;
+  renderInputHelp();
+}));
+renderInputHelp();
+
+function panBy(dx, dy) {
+  const h = 2 * S.zoom * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const s = h / el.clientHeight;
+  S.center.add(new THREE.Vector3(-dx * s, dy * s, 0).applyQuaternion(rot.quaternion.clone().invert()));
+  redraw(); scheduleContour();
+}
+const setZoom = (z) => { S.zoom = Math.min(400, Math.max(4, z)); redraw(); };
+
+const pointers = new Map();    // pointers down on the view (several only with touch)
+let drag = null, lastTap = null;
 el.addEventListener("contextmenu", (e) => e.preventDefault());
-el.addEventListener("mousedown", (e) => {
+el.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  drag = { x: e.clientX, y: e.clientY, button: e.button, ctrl: e.ctrlKey || e.metaKey, moved: false, pull: null };
+  if (e.pointerType === "touch" || e.pointerType === "pen") detected("touch", "touch");
+  else if (e.button === 1) detected("mouse", "middle button");
+  try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size > 1) {     // a second finger: pinch and pan, no click and no pull
+    if (drag) {
+      if (drag.pull) send({ type: "pull", atom: drag.pull.idx, xyz: null });
+      Object.assign(drag, { multi: true, moved: true, pull: null });
+    }
+    return;
+  }
+  const touch = e.pointerType !== "mouse";
+  drag = { x0: e.clientX, y0: e.clientY, t0: performance.now(), button: e.button, ctrl: e.ctrlKey || e.metaKey,
+           touch, moved: false, multi: false, pull: null };
   if (e.button === 0 && S.rsr && !drag.ctrl) {
-    const p = pick(e.clientX, e.clientY, 12, true);
+    const p = pick(e.clientX, e.clientY, touch ? 24 : 12, true);
     if (p) {
       const f = S.rsr.full;
       const w = new THREE.Vector3(f[3*p.idx], f[3*p.idx+1], f[3*p.idx+2]).applyMatrix4(world.matrixWorld).project(camera);
@@ -885,12 +969,27 @@ el.addEventListener("mousedown", (e) => {
     }
   }
 });
-window.addEventListener("mousemove", (e) => {
-  if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-  if (!drag.moved) return;
-  drag.x = e.clientX; drag.y = e.clientY;
+el.addEventListener("pointermove", (e) => {
+  const pt = pointers.get(e.pointerId);
+  if (!pt || !drag) return;
+  const prev = { x: pt.x, y: pt.y };
+  if (pointers.size >= 2) {    // two fingers: the change in their distance zooms, their midpoint pans
+    const others = [...pointers.entries()].filter(([id]) => id !== e.pointerId).map(([, q]) => q);
+    const geom = (me) => {
+      const ps = [me, ...others];
+      return { cx: ps.reduce((a, q) => a + q.x, 0) / ps.length, cy: ps.reduce((a, q) => a + q.y, 0) / ps.length,
+               d: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) };
+    };
+    const before = geom(prev), after = geom({ x: e.clientX, y: e.clientY });
+    pt.x = e.clientX; pt.y = e.clientY;
+    if (before.d > 0 && after.d > 0) setZoom(S.zoom * before.d / after.d);
+    panBy(after.cx - before.cx, after.cy - before.cy);
+    return;
+  }
+  pt.x = e.clientX; pt.y = e.clientY;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < (drag.touch ? 8 : 3)) return;
+  drag.moved = true;
+  const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
   if (drag.pull) {
     const now = performance.now();
     if (now - drag.pull.last < 30) return;
@@ -898,49 +997,73 @@ window.addEventListener("mousemove", (e) => {
     const rect = el.getBoundingClientRect();
     const ndc = new THREE.Vector3((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1, drag.pull.ndcZ);
     ndc.unproject(camera);
-    const inv = new THREE.Matrix4().copy(world.matrixWorld).invert();
-    ndc.applyMatrix4(inv);
+    ndc.applyMatrix4(new THREE.Matrix4().copy(world.matrixWorld).invert());
     send({ type: "pull", atom: drag.pull.idx, xyz: ndc.toArray() });
     return;
   }
-  if (drag.button === 2) {
-    S.zoom = Math.min(400, Math.max(4, S.zoom * Math.exp(-dy * 0.01)));
-    redraw();
-  } else if (drag.button === 1 || (drag.button === 0 && drag.ctrl)) {
-    const h = 2 * S.zoom * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const s = h / el.clientHeight;
-    const v = new THREE.Vector3(-dx * s, dy * s, 0).applyQuaternion(rot.quaternion.clone().invert());
-    S.center.add(v);
-    redraw(); scheduleContour();
-  } else if (drag.button === 0) {
+  // right drag: a mouse zooms (Coot); on a trackpad it is a two-finger click-drag and pans (as in shared pages)
+  const panning = drag.button === 1 || drag.ctrl || (drag.button === 2 && INPUT.kind !== "mouse");
+  if (panning) panBy(dx, dy);
+  else if (drag.button === 2) setZoom(S.zoom * Math.exp(-dy * 0.01));
+  else if (drag.button === 0) {
     const axis = new THREE.Vector3(dy, dx, 0);
     const ang = axis.length() * 0.008;
     if (ang > 0) {
-      axis.normalize();
-      rot.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, ang));
+      rot.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.normalize(), ang));
       redraw();
     }
   }
 });
-window.addEventListener("mouseup", (e) => {
-  if (!drag) return;
+function endPointer(e) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (pointers.size || !drag) return;
   const d = drag;
   drag = null;
   if (d.pull) { send({ type: "pull", atom: d.pull.idx, xyz: null }); return; }
-  if (d.moved) { pushView(); return; }
-  if (e.target !== el) return;
-  const p = pick(e.clientX, e.clientY);
+  if (d.moved || d.multi) { scheduleContour(); pushView(); return; }
+  if (e.type === "pointercancel") return;
+  const p = pick(e.clientX, e.clientY, d.touch ? 24 : 12);
+  if (d.touch) {               // tap = click; a second tap on the same atom = centre on it
+    const now = performance.now();
+    if (p && lastTap && lastTap.mol === p.mol && lastTap.idx === p.idx && now - lastTap.t < 400) {
+      lastTap = null;
+      centerOnAtom(p);
+      return;
+    }
+    lastTap = p ? { ...p, t: now } : null;
+    if (p) onAtomClick(p, e);
+    return;
+  }
   if (d.button === 1) { if (p) centerOnAtom(p); return; }
   if (d.button === 0 && p) onAtomClick(p, e);
+}
+el.addEventListener("pointerup", endPointer);
+el.addEventListener("pointercancel", endPointer);
+el.addEventListener("dblclick", (e) => {
+  if (lastTap === null && drag === null) { const p = pick(e.clientX, e.clientY); if (p) centerOnAtom(p); }
 });
-el.addEventListener("dblclick", (e) => { const p = pick(e.clientX, e.clientY); if (p) centerOnAtom(p); });
+let wheelLevel = null;         // unrounded level while scrolling on a trackpad, so small steps add up
 el.addEventListener("wheel", (e) => {
   e.preventDefault();
-  if (e.ctrlKey) { S.zoom = Math.min(400, Math.max(4, S.zoom * Math.exp(e.deltaY * 0.002))); redraw(); return; }
+  const k = wheelKind(e);
+  if (k) detected(k, k === "trackpad" ? "two-finger scroll" : "mouse wheel");
+  if (e.ctrlKey) {             // pinch on a trackpad; Ctrl+wheel with a mouse
+    setZoom(S.zoom * Math.exp(e.deltaY * (INPUT.kind === "mouse" ? 0.002 : 0.01)));
+    pushView();
+    return;
+  }
   const m = S.maps.get(S.scrollMap);
   if (!m) return;
-  const step = (e.shiftKey ? 0.5 : 0.1) * (e.deltaY > 0 ? -1 : 1);
-  changeLevel(m, step);
+  if (INPUT.kind === "mouse") {          // one notch = 0.1 σ (Shift: 0.5 σ), as in Coot
+    changeLevel(m, (e.shiftKey ? 0.5 : 0.1) * (e.deltaY > 0 ? -1 : 1));
+    return;
+  }
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1;
+  if (!wheelLevel || wheelLevel.m !== m || Math.abs(wheelLevel.v - m.info.level_sigma) > 0.011) wheelLevel = { m, v: m.info.level_sigma };
+  const [, hi] = levelRange(m);
+  wheelLevel.v = Math.min(hi, Math.max(0.1, wheelLevel.v * Math.exp(-e.deltaY * unit * TRACKPAD_LEVEL_RATE * (e.shiftKey ? 3 : 1))));
+  setLevel(m, wheelLevel.v, "wheel");
 }, { passive: false });
 
 function changeLevel(m, step) { setLevel(m, m.info.level_sigma + step); }

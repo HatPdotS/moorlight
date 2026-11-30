@@ -79,7 +79,12 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   writes a PyMOL script with the same view, levels and carving.
 - **Claude tab.** A chat running headless Claude Code with every viewer command as a tool. Each message carries your current view (visible maps and levels, centre, selected atoms), so "this map" means what you're looking at. Claude can take screenshots of the view. The *shell* box lets it run commands such as TorchRef refinements; it's off by default.
 
-Press `?` in the viewer for keys and mouse controls.
+**Mouse, trackpad or touch.** The viewer tells from what you use which controls apply. A mouse gets the Coot-style
+controls (left drag rotates, middle or Ctrl/⌘ drag translates, right drag zooms, one wheel notch = 0.1 σ). A trackpad
+and a touch screen get the controls of shared pages: on a trackpad two-finger scrolling changes the level in proportion
+to the scroll, pinch zooms and two-finger click-drag translates; on a touch screen one finger rotates, two fingers pinch
+and translate, tap is a click and double-tap centres. Press `?` for keys and the controls in use; it also lets you fix
+the choice.
 
 ## Sessions: process on a cluster, look locally
 

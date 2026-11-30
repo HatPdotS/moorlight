@@ -48,6 +48,11 @@
   text, settings JSON and a draft legend. `figure_tour` makes one figure per tour stop; `pymol=true` writes a PyMOL
   script with the same view, levels and carving. Colour-blind-safe palette (`palette=cvd`).
 - Figure labels placed automatically off the atoms (avoiding labels, atoms and edges), paper-style text, leader lines.
+- **Mouse, trackpad and touch controls:** the viewer tells the input from what is used (wheel notches vs two-finger
+  scrolling, touch) and switches between the Coot-style mouse controls and the controls of shared pages: on a trackpad
+  two-finger scroll sets the level in proportion to the scroll instead of 0.1 σ per event, pinch zooms, two-finger
+  click-drag pans; on a touch screen one finger rotates, two fingers pinch and pan, tap clicks, double-tap centres.
+  The help (`?`) shows the controls in use and can fix the choice.
 - `cartoon` molecule style (main chain as a tube, side chains from Cα); metal coordination drawn as dashes.
 - `show_distance style=hbond` and `show_hbonds`; `show_zone` draws only residues near given atoms.
 - Lighter density surfaces in figures (opacities 0.12, 0.2, 0.32: at most 0.52 where all three overlap); `opacity`
