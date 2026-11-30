@@ -32,7 +32,8 @@ Rules:
 | 4 | Reciprocal / Real space switch in the toolbar (`space=`) | `exp/space-switch` (db6e4c4) | in `dev` | – |
 | 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
 | 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`) and pinned observed data (`set_refinement_options data= columns=`) | `exp/session-manifest` (from `exp/gpu-device`), uncommitted in the main checkout `/Users/peter/Desktop/moorlight` | in progress (session "Moorlight clone and extension (fork)") | – |
-| 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | being sent upstream (session "Moorlight clone and extension") | PR planned |
+| 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | committed; to merge into `dev` | PR #7 open |
+| 8 | Input controls (viewer UI: `app.js`, `index.html`, `style.css`) | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress (third fork, `local_7d7f243e`); must merge the current `dev` first: it touches the toolbar files the space switch changed | – |
 
 Sessions and their places: the main checkout belongs to the session-manifest work; every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
