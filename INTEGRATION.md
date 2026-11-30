@@ -31,7 +31,7 @@ Rules:
 | 3 | Reciprocal-space zone refinement (TorchRef full loss, only zone xyz optimised), Update phases | `exp/reciprocal-refine` (2c7bda1) | in `dev` | – |
 | 4 | Reciprocal / Real space switch in the toolbar (`space=`) | `exp/space-switch` (db6e4c4) | in `dev` | – |
 | 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
-| 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`) and pinned observed data (`set_refinement_options data= columns=`) | `exp/session-manifest` (1951a15, from `exp/gpu-device`), main checkout `/Users/peter/Desktop/moorlight` | committed, smoke 10/10; merge waits for neutral examples in README and `manifest.py` (they named the unpublished project) | – |
+| 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (1951a15, 4680999; from `exp/gpu-device`), main checkout `/Users/peter/Desktop/moorlight` | committed, smoke 11/11; merge waits for neutral examples in README and `manifest.py` (they name the unpublished project) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
 | 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
 
@@ -89,9 +89,10 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 
 ## Open questions
 
-- **Tours vs session manifests.** `tour_save` already writes the open files and views; `save_session` writes a
-  manifest. Two formats describe "what is open". Proposal: a tour file is a manifest with `tour.stops`, written by one
-  function.
+- **Tours vs session manifests:** decided, one format (6, commit 4680999): `tour_save` writes a session manifest with
+  `tour.stops`, `tour_load` and `load_session` are one path, old tour files still open.
+- **Remote folders.** Saving to `host:/path` (models, sessions, tours) needs the remote folder to exist: the SSH helper
+  has no `mkdir`. Fine for now; add one if saving into new folders on a cluster becomes common.
 - **Which MTZ is "the data".** Reciprocal space takes the first loaded MTZ with F/SIGF or I/SIGI. Difference-map MTZs
   from TorchRef also carry `Fo_dark/SIGFo_dark`, so *Reciprocal* lights up against the dark data. Being addressed in
   6: `set_refinement_options data= columns=` and a manifest's `refinement.data/columns` pin it, and a file with several
@@ -114,3 +115,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — integrated 7 (fix-molecule-checkbox, PR #7) into `dev`; one-line conflict with the SSH tooltip, both kept.
 - 2026-11-30 — reviewed 6 (exp/session-manifest 1951a15, incl. the observed-data column fix): smoke 10/10; held for neutral examples (README, manifest.py named the unpublished project). Tours vs manifests: the manifest session proposes one format (tour_save writes a manifest with tour.stops; tour_load an alias of load_session); waiting for the user.
 - 2026-11-30 — recorded 8 (input controls, front end only) and how to run a worktree's own viewer: a preview started from a worktree had picked up the main checkout's launch.json and code.
+- 2026-11-30 — reviewed 4680999 (tours are session manifests; user chose one format): smoke 11/11 with a new tour round-trip check, `dev` 10/10 with it; no code uses `tour_save`'s return value, both result-tour skills identical. Still held for the neutral examples.

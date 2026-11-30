@@ -104,6 +104,20 @@ def main():
             assert len(s.molecules) == n_mol and len(s.maps) == n_map, (n_mol, n_map, len(s.molecules), len(s.maps))
             return f"{len(r['models'])} models, {len(r['maps'])} maps"
         check("save and reopen session manifest", roundtrip)
+    if all(c in COMMANDS for c in ("tour_add", "tour_save", "tour_load", "tour_clear")):
+        def tour():
+            s.tour_clear()
+            s.tour_add(text="first", name="one", title="smoke tour")
+            s.tour_add(text="second", name="two")
+            p = os.path.join(work, "smoke_tour.json")
+            s.tour_save(p)
+            n_mol, n_map = len(s.molecules), len(s.maps)
+            s.tour_clear()
+            s.tour_load(p)
+            assert len(s.tour["stops"]) == 2, s.tour
+            assert len(s.molecules) == n_mol and len(s.maps) == n_map, "reopening the tour loaded files twice"
+            return f"{len(s.tour['stops'])} stops, nothing loaded twice"
+        check("save and reopen a tour", tour)
     return report()
 
 
