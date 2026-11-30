@@ -23,7 +23,8 @@ Fields (all optional except a path per entry):
 - ``maps``: ``path`` (MTZ or CCP4/MRC). For an MTZ, ``f`` and ``phi`` (``F*W`` = amplitudes F weighted by column W)
   and ``kind`` (``diff`` or ``2fofc``); without ``f`` Moorlight picks the columns it recognises. ``name``,
   ``visible`` (default: false, except the first map), ``level_abs`` (contour in map units, as Coot's absolute level)
-  or ``level_sigma``, ``radius`` (Å around the centre), ``color``, ``d_min``, ``refinement_map`` (true: the R map).
+  or ``level_sigma``, ``radius`` (Å around the centre), ``color``, ``d_min``, ``refinement_map`` (true: the R map),
+  ``b_blur`` (B in Å² applied to the map: > 0 blurred, < 0 sharpened; ``level_abs`` then refers to that map).
 - ``dictionaries``: restraint CIFs (ligands).
 - ``view``: ``center`` [x, y, z], and as saved by Moorlight ``zoom``, ``orient`` (quaternion), ``slab``.
 - ``refinement``: ``space`` (reciprocal / real), ``data`` (MTZ with observed data for reciprocal space) and
@@ -136,14 +137,14 @@ class Manifest:
         return self
 
     def map(self, path, f=None, phi=None, kind=None, name=None, visible=None, level_abs=None, level_sigma=None,
-            radius=None, color=None, d_min=None, refinement_map=None):
+            radius=None, color=None, d_min=None, refinement_map=None, b_blur=None):
         if (f is None) != (phi is None):
             raise ValueError("give both f and phi, or neither")
         if kind not in (None, "diff", "2fofc"):
             raise ValueError("kind must be 'diff' or '2fofc'")
         self.data["maps"].append(_clean(path=path, f=f, phi=phi, kind=kind, name=name, visible=visible,
                                         level_abs=level_abs, level_sigma=level_sigma, radius=radius, color=color,
-                                        d_min=d_min, refinement_map=refinement_map))
+                                        d_min=d_min, refinement_map=refinement_map, b_blur=b_blur))
         return self
 
     def dictionary(self, path):

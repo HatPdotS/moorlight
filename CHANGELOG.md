@@ -4,7 +4,8 @@
 
 - **Blur / sharpen maps:** *Blur* / *Sharpen* (±20 Å²) and a B field under each map's level slider, `blur_map map_id= b=`:
   the map's coefficients times exp(−B/(4d²)), applied to the map as read (B = 0 restores it); no amplification beyond
-  the data's resolution; MTZ and CCP4 maps; kept through `reload` and *Update phases*.
+  the data's resolution; MTZ and CCP4 maps; kept through `reload` and *Update phases*; saved in session manifests
+  (`b_blur`).
 - **Refinement in reciprocal space:** *Reciprocal* | *Real space* switch in the toolbar (`set_refinement_options
   space=`, `refine space=`); *Reciprocal* is greyed out without observed data. In reciprocal space (F/SIGF or I/SIGI
   loaded), zone, triple, sphere and alternative-conformer refinement minimise TorchRef's full loss (ML against all reflections + geometry of the whole

@@ -973,6 +973,9 @@ class Session:
                         if name and len(infos) == 1:
                             x.name = str(name)
                         shown = e.get("visible", False) if any_shown else i == 0
+                        if e.get("b_blur") is not None and float(e["b_blur"]) != x.b_blur:
+                            with self.lock:          # before the level: level_abs refers to the map as shown
+                                x.blur(float(e["b_blur"]))
                         self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"),
                                      level_abs=e.get("level_abs"), radius=e.get("radius"), color=e.get("color"),
                                      refinement_map=bool(e.get("refinement_map")) or None)
@@ -1064,6 +1067,8 @@ class Session:
                 e.update(f=x.f, phi=x.phi)
             if x.d_min:
                 e["d_min"] = x.d_min
+            if x.b_blur:
+                e["b_blur"] = x.b_blur
             if x.id == self.refinement_map:
                 e["refinement_map"] = True
             out["maps"].append(e)
