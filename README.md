@@ -79,6 +79,13 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   writes a PyMOL script with the same view, levels and carving.
 - **Claude tab.** A chat running headless Claude Code with every viewer command as a tool. Each message carries your current view (visible maps and levels, centre, selected atoms), so "this map" means what you're looking at. Claude can take screenshots of the view. The *shell* box lets it run commands such as TorchRef refinements; it's off by default.
 
+**Menus and the quick bar.** The toolbar is a menu bar: *File* (open, save model, save session), *Build* (alternative
+conformer, rotamers, mutate, pepflip, add residue, delete, renumber; and water, ion or ligand at the screen centre),
+*Refine* (triple, zone, sphere, fix atoms, update phases) and *Figure* (distance, preview, figure). Each menu item shows
+its key. Next to the menus is a quick bar of tools as buttons: pin a tool with ☆ in its menu, right-click a quick
+button to remove it. The quick bar is kept for you in `~/.moorlight/ui.json` (`set_quick_tools`), so every viewer
+shows the same one. The *Reciprocal* | *Real space* switch, undo, redo, help and the panel toggle stay on the right.
+
 **Mouse, trackpad or touch.** The viewer tells from what you use which controls apply. A mouse gets the Coot-style
 controls (left drag rotates, middle or Ctrl/⌘ drag translates, right drag zooms, one wheel notch = 0.1 σ). A trackpad
 and a touch screen get the controls of shared pages: on a trackpad two-finger scrolling changes the level in proportion

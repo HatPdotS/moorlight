@@ -2,6 +2,11 @@
 
 ## 0.4.0 (unreleased)
 
+- **Menu bar and quick bar:** the toolbar's 27 buttons become the menus *File*, *Build* (with *Add*: water, ion,
+  ligand), *Refine* and *Figure*, each item with its key; the menu holding the active tool is lit. A quick bar next to
+  the menus holds the tools you pin (☆ in a menu; right-click removes), kept per user in `~/.moorlight/ui.json` and the
+  same in every viewer (`set_quick_tools`; default: refine triple, refine zone, rotamers, pepflip, water). *File >
+  Save session…* writes a session manifest. The space switch, undo, redo, help and the panel toggle stay visible.
 - **Side panel toggle:** a » / « button at the right end of the toolbar (key `\`) hides the side panel or brings it back.
   The panel is always a column on the right (the layout that stacked it under the view in windows up to 800 px is
   gone); it starts hidden in portrait windows (taller than wide) and shown in landscape ones. A choice made with the

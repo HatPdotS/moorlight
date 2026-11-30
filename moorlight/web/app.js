@@ -163,6 +163,7 @@ function onServer(m) {
     case "slice": applySlice(m); break;
     case "figure_preview": setPreview(m.on, m.radius); break;
     case "figure_dir": S.figureDir = m.dir; break;
+    case "ui": setQuickTools(m.quick_tools); break;
     case "annotate": annotate(m); break;
     case "tour": renderTour(m); break;
     case "log": addLog(m.text); break;
@@ -1109,11 +1110,88 @@ function setTool(t) {
   S.tool = S.tool === t ? null : t;
   S.toolClicks = [];
   document.querySelectorAll("#toolbar [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === S.tool));
+  document.querySelectorAll("#menubar .menu").forEach((m) =>      // the menu holding the active tool is lit
+    m.classList.toggle("has-active", !!S.tool && !!m.querySelector(`[data-tool="${S.tool}"]`)));
   const mb = $("#mode-banner");
   if (S.tool) { mb.textContent = TOOL_HELP[S.tool] + "  ·  Esc cancels"; mb.classList.remove("hidden"); }
   else mb.classList.add("hidden");
 }
-document.querySelectorAll("#toolbar [data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+document.querySelectorAll("#menubar [data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+
+// ------------------------------------------------------------- menu bar and quick bar
+// Menu items keep the buttons' ids and data-tool, so every handler above applies to them. A quick-bar button stands in
+// for a menu item (data-q key): a tool is set directly, any other item is clicked. The quick bar is a per-user setting
+// on the server (set_quick_tools, ~/.moorlight/ui.json), the same in every viewer.
+const MENU = { open: null };
+function closeMenus() {
+  document.querySelectorAll("#menubar .menu.open").forEach((m) => {
+    m.classList.remove("open");
+    m.querySelector(".menu-title").setAttribute("aria-expanded", "false");
+  });
+  MENU.open = null;
+}
+function openMenu(m) {
+  closeMenus();
+  m.classList.add("open");
+  m.querySelector(".menu-title").setAttribute("aria-expanded", "true");
+  MENU.open = m;
+}
+document.querySelectorAll("#menubar .menu").forEach((m) => {
+  const title = m.querySelector(".menu-title");
+  title.addEventListener("click", (e) => { e.stopPropagation(); MENU.open === m ? closeMenus() : openMenu(m); });
+  title.addEventListener("mouseenter", () => { if (MENU.open && MENU.open !== m) openMenu(m); });   // slide along an open bar
+  m.querySelector(".menu-pop").addEventListener("click", (e) => { if (!e.target.closest(".pin")) closeMenus(); });
+});
+document.addEventListener("mousedown", (e) => { if (MENU.open && !e.target.closest("#menubar")) closeMenus(); });
+// each item: its label, its key, and a pin for the quick bar
+document.querySelectorAll("#menubar [data-q]").forEach((b) => {
+  const label = b.textContent;
+  b.textContent = "";
+  b.insertAdjacentHTML("beforeend", `<span class="lbl"></span>${b.dataset.key ? `<kbd>${b.dataset.key}</kbd>` : ""}` +
+    `<span class="pin" role="button" title="Pin to the quick bar">☆</span>`);
+  b.querySelector(".lbl").textContent = label;
+  b.querySelector(".pin").addEventListener("click", (e) => {
+    e.stopPropagation(); e.preventDefault();
+    const q = S.quickTools.includes(b.dataset.q) ? S.quickTools.filter((k) => k !== b.dataset.q) : [...S.quickTools, b.dataset.q];
+    cmd("set_quick_tools", { tools: q });
+  });
+});
+S.quickTools = [];
+function setQuickTools(list) {
+  S.quickTools = (list || []).filter((k) => document.querySelector(`#menubar [data-q="${k}"]`));
+  const bar = $("#quickbar");
+  bar.innerHTML = "";
+  for (const k of S.quickTools) {
+    const item = document.querySelector(`#menubar [data-q="${k}"]`);
+    const b = document.createElement("button");
+    b.textContent = item.dataset.label || item.querySelector(".lbl").textContent;
+    b.title = `${item.title || b.textContent}${item.dataset.key ? ` (${item.dataset.key})` : ""} · right-click: remove from the quick bar`;
+    b.dataset.for = k;
+    if (item.dataset.tool) { b.dataset.tool = item.dataset.tool; b.classList.toggle("active", item.dataset.tool === S.tool); }
+    b.addEventListener("click", () => (item.dataset.tool ? setTool(item.dataset.tool) : item.click()));
+    b.addEventListener("contextmenu", (e) => { e.preventDefault(); cmd("set_quick_tools", { tools: S.quickTools.filter((x) => x !== k) }); });
+    bar.appendChild(b);
+  }
+  document.querySelectorAll("#menubar [data-q]").forEach((it) => {
+    const pin = it.querySelector(".pin"), on = S.quickTools.includes(it.dataset.q);
+    pin.textContent = on ? "★" : "☆";
+    pin.classList.toggle("on", on);
+    pin.title = on ? "Remove from the quick bar" : "Pin to the quick bar";
+  });
+  syncQuickStates();
+}
+function syncQuickStates() {     // a quick button shows what its menu item shows: disabled, pressed (Preview)
+  for (const b of $("#quickbar").children) {
+    const item = document.querySelector(`#menubar [data-q="${b.dataset.for}"]`);
+    if (!item) continue;
+    b.disabled = item.disabled;
+    if (item.hasAttribute("aria-pressed")) {
+      b.setAttribute("aria-pressed", item.getAttribute("aria-pressed"));
+      b.classList.toggle("active", item.getAttribute("aria-pressed") === "true");
+    }
+  }
+}
+new MutationObserver(syncQuickStates).observe($("#menubar"), { subtree: true, attributes: true, attributeFilter: ["disabled", "aria-pressed"] });
 
 async function onAtomClick(p, e) {
   S.clicked = p;
@@ -1270,6 +1348,13 @@ $("#btn-save").onclick = () => {
   const def = src ? src.replace(/(\.[^./]+)$/, "_coot$1") : "model.pdb";
   promptPopup("Save model", [{ key: "path", label: "path", value: def }], async (v) => status("saved " + await cmd("save_model", { path: v.path })));
 };
+$("#btn-save-session").onclick = () => promptPopup("Save session (models, maps, levels, view)",
+  [{ key: "path", label: "file", value: S.sessionPath || "session.moorlight.json" }, { key: "title", label: "title", value: "" }],
+  async (v) => {
+    const r = await cmd("save_session", { path: v.path, title: v.title || null });
+    S.sessionPath = v.path;
+    status(`session saved: ${r.path} (${r.models} models, ${r.maps} maps; File > Open… reopens it)`);
+  });
 function openFigureDialog(tour) {
   const dlg = $("#figure-dlg");
   dlg.dataset.mode = tour ? "tour" : "single";
@@ -1594,6 +1679,7 @@ $("#goto").addEventListener("keydown", (e) => { if (e.key === "Enter") gotoText(
 
 // --------------------------------------------------------------- keyboard
 window.addEventListener("keydown", async (e) => {
+  if (MENU.open && e.key === "Escape") { closeMenus(); return; }   // Esc closes an open menu first
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key;
@@ -2439,6 +2525,7 @@ async function init() {
   if (st.slice) applySlice(st.slice);
   if (st.figure_preview) setPreview(true);
   S.figureDir = st.figure_dir || "";
+  setQuickTools(st.ui?.quick_tools);
   renderMolList();
   connect();
   setTimeout(pushView, 500);   // the server learns this tab's zoom, slab and rotation

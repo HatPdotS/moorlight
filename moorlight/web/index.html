@@ -17,33 +17,58 @@
 <div id="app">
   <div id="toolbar">
     <span class="brand">Moorlight</span>
-    <button data-tool="refine_zone" title="Refine Zone: click first and last atom">Refine zone</button>
-    <button data-tool="refine_triple" title="Refine clicked residue ±1 (key R)">Refine triple</button>
-    <button data-tool="refine_sphere" title="Sphere refine around clicked residue (Shift-R)">Sphere</button>
-    <button data-tool="altconf" title="Add alternative conformer to clicked residue, then pull it">Alt conf</button>
+    <nav id="menubar" aria-label="Menus">
+      <div class="menu">
+        <button class="menu-title" type="button" aria-haspopup="menu" aria-expanded="false">File</button>
+        <div class="menu-pop" role="menu">
+          <button id="btn-open" role="menuitem" data-q="btn-open" data-label="Open…">Open…</button>
+          <button id="btn-save" role="menuitem" data-q="btn-save" data-label="Save model">Save model…</button>
+          <button id="btn-save-session" role="menuitem" data-q="btn-save-session" data-label="Save session" title="Write a session manifest (models, maps, levels, view) that Open… reopens">Save session…</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-title" type="button" aria-haspopup="menu" aria-expanded="false">Build</button>
+        <div class="menu-pop" role="menu">
+          <button data-tool="altconf" role="menuitem" data-q="altconf" data-label="Alt conf" title="Add alternative conformer to clicked residue, then pull it">Alt conf</button>
+          <button data-tool="rotamers" role="menuitem" data-q="rotamers" data-label="Rotamers" data-key="A: best" title="Rotamers of clicked residue">Rotamers</button>
+          <button data-tool="mutate" role="menuitem" data-q="mutate" data-label="Mutate" title="Mutate clicked residue">Mutate</button>
+          <button data-tool="flip" role="menuitem" data-q="flip" data-label="Pepflip" data-key="Q" title="Peptide flip (clicked residue / next)">Pepflip</button>
+          <button data-tool="add_residue" role="menuitem" data-q="add_residue" data-label="Add residue" data-key="Y" title="Add residue at the terminus you click">Add residue</button>
+          <button data-tool="delete" role="menuitem" data-q="delete" data-label="Delete" title="Delete clicked residue (Shift: atom, Alt: side chain)">Delete</button>
+          <button id="btn-renumber" role="menuitem" data-q="btn-renumber" data-label="Renumber">Renumber…</button>
+          <div class="menu-sec">Add at the screen centre</div>
+          <button id="btn-water" role="menuitem" data-q="btn-water" data-label="Water" data-key="W" title="Place water at screen centre">Water</button>
+          <button id="btn-ion" role="menuitem" data-q="btn-ion" data-label="Ion" title="Place ion at screen centre">Ion…</button>
+          <button id="btn-ligand" role="menuitem" data-q="btn-ligand" data-label="Ligand" title="Add ligand from a CIF at screen centre">Ligand…</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-title" type="button" aria-haspopup="menu" aria-expanded="false">Refine</button>
+        <div class="menu-pop" role="menu">
+          <button data-tool="refine_triple" role="menuitem" data-q="refine_triple" data-label="Refine triple" data-key="R" title="Refine clicked residue ±1">Refine triple</button>
+          <button data-tool="refine_zone" role="menuitem" data-q="refine_zone" data-label="Refine zone" title="Refine Zone: click first and last atom">Refine zone</button>
+          <button data-tool="refine_sphere" role="menuitem" data-q="refine_sphere" data-label="Sphere" data-key="⇧R" title="Sphere refine around clicked residue">Refine sphere</button>
+          <button data-tool="fix" role="menuitem" data-q="fix" data-label="Fix atoms" title="Toggle fixed atoms (click atoms; Shift-click a range end)">Fix atoms</button>
+          <div class="menu-sep"></div>
+          <button id="btn-phases" role="menuitem" data-q="btn-phases" data-label="Update phases" title="New 2mFo-DFc and mFo-DFc from the current model (TorchRef, against the observed data); replaces the shown maps of that data set">Update phases</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-title" type="button" aria-haspopup="menu" aria-expanded="false">Figure</button>
+        <div class="menu-pop" role="menu">
+          <button data-tool="distance" role="menuitem" data-q="distance" data-label="Distance" title="Measure distance: click two atoms">Distance</button>
+          <button id="btn-preview" role="menuitem" data-q="btn-preview" data-label="Preview" aria-pressed="false" title="Figure preview: the view as the figure will look (maps stay mesh here)">Preview</button>
+          <button id="btn-figure" role="menuitem" data-q="btn-figure" data-label="Figure…" title="Publication figure of this view">Figure…</button>
+        </div>
+      </div>
+    </nav>
+    <div id="quickbar" aria-label="Quick tools" title="Quick tools: pin more with ☆ in the menus; right-click a tool to remove it"></div>
+    <span class="flex-gap"></span>
     <span class="seg" id="space-seg" role="group" aria-label="Refinement space">
       <button id="space-recip" aria-pressed="false" title="Refine in reciprocal space: TorchRef's full loss against the observed data, only the zone's coordinates move">Reciprocal</button><button id="space-real" aria-pressed="false" title="Refine in real space: fit the zone to the refinement map (R)">Real space</button>
     </span>
-    <button id="btn-phases" title="New 2mFo-DFc and mFo-DFc from the current model (TorchRef, against the observed data); replaces the shown maps of that data set">Update phases</button>
-    <button data-tool="rotamers" title="Rotamers of clicked residue">Rotamers</button>
-    <button data-tool="mutate" title="Mutate clicked residue">Mutate</button>
-    <button data-tool="flip" title="Peptide flip (clicked residue / next)">Pepflip</button>
-    <button data-tool="add_residue" title="Add residue at the terminus you click">Add residue</button>
-    <button data-tool="fix" title="Toggle fixed atoms (click atoms; Shift-click a range end)">Fix atoms</button>
-    <button data-tool="delete" title="Delete clicked residue (Shift: atom, Alt: side chain)">Delete</button>
-    <button data-tool="distance" title="Measure distance">Distance</button>
-    <span class="sep"></span>
-    <button id="btn-water" title="Place water at screen centre (W)">+Water</button>
-    <button id="btn-ion" title="Place ion at screen centre">+Ion</button>
-    <button id="btn-ligand" title="Add ligand from a CIF at screen centre">+Ligand</button>
-    <button id="btn-renumber">Renumber</button>
-    <span class="sep"></span>
     <button id="btn-undo" title="Undo (Ctrl-Z / U); during a refinement: reject">↶ Undo</button>
     <button id="btn-redo" title="Redo (Ctrl-Shift-Z)">↷ Redo</button>
-    <button id="btn-save">Save</button>
-    <button id="btn-open">Open…</button>
-    <button id="btn-preview" aria-pressed="false" title="Figure preview: the view as the figure will look (maps stay mesh here)">Preview</button>
-    <button id="btn-figure" title="Publication figure of this view">Figure…</button>
     <button id="btn-help" title="Keys and mouse (?)">?</button>
     <button id="side-toggle" type="button" aria-controls="side" aria-expanded="true" title="Hide the panel (\)">&raquo;</button>
   </div>
