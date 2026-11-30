@@ -650,12 +650,10 @@ function scheduleContour(now = false) {
 async function contourAll() {
   if (contourBusy) { scheduleContour(); return; }
   contourBusy = true;
-  try {
-    for (const [id, m] of S.maps) {
-      if (!m.info.visible || SLICE.style === "slice") continue;
-      if (m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5 && m.lastLevel === m.info.level_sigma) continue;
-      await contourMap(id);
-    }
+  try {   // all visible maps at once: the server contours them in parallel
+    const todo = [...S.maps].filter(([id, m]) => m.info.visible && SLICE.style !== "slice" &&
+      !(m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5 && m.lastLevel === m.info.level_sigma));
+    await Promise.all(todo.map(([id]) => contourMap(id)));
   } finally { contourBusy = false; }
 }
 async function contourMap(id) {
