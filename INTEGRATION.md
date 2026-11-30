@@ -42,7 +42,7 @@ Rules:
 | 14 | Blur controls redesign: per map a *B* button opens a B field with *Apply*; the server sends the allowed range (`b_limits`) | `exp/blur-panel` (726c21a, 4c0449f) | in `dev` (2be2d62) | – |
 | 15 | Trackpad scroll changes the map level 1.5× faster (`TRACKPAD_LEVEL_RATE` 0.0007 → 0.00105); mouse wheel unchanged | `exp/scroll-speed` (edb842a, from `dev` 24989de) | in `dev` (dbc9b48) | – |
 | 16 | Fix: a trackpad two-finger click-drag (and its momentum scroll) no longer changes the map level; pinch zoom unaffected | `exp/trackpad-drag-scroll` (3729628) | in `dev` (0bbb33c) | – |
-| 17 | Toolbar menus with a quick bar: tools grouped in menus, ☆ pins a tool as a button next to them; commands `quick_tools`, `set_quick_tools` | `exp/toolbar-menus` (from `dev` ba13039), worktree `.claude/worktrees/toolbar-menus` | in progress, uncommitted; must merge `dev` (blur controls and side panel changed the toolbar, `app.js`, `style.css` since) | – |
+| 17 | Toolbar as menus File / Build (Add: water, ion, ligand) / Refine / Figure, plus a quick bar of pinned tools (☆ in a menu pins, right-click removes), stored per user in `~/.moorlight/ui.json`; commands `quick_tools`, `set_quick_tools`; `ui.quick_tools` in `/api/state` and a `ui` broadcast; File > Save session…; the space switch, undo/redo, `?` and the panel toggle stay visible; menu items keep the old ids and `data-tool` | `exp/toolbar-menus` (from `dev` ba13039), worktree `.claude/worktrees/toolbar-menus` | in progress, uncommitted; must merge `dev` (blur controls and side panel changed the toolbar since) | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -56,7 +56,7 @@ pick a free port (8799 and 8800 belong to viewers the user is working in; never 
 PYTHONPATH=$PWD <main checkout>/.venv/bin/python -P -m moorlight --no-browser --port 8810 MODEL MTZ
 ```
 
-A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
+One session manages the `dev` viewer and its worktree (the original Moorlight session; a fork remembers it as its own, so check before moving it). A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
 
 The `moorlight-blur` entry in the main checkout's `.claude/launch.json` is a working template for the browser pane: `/usr/bin/env PYTHONPATH=<worktree> <venv python> -P -m moorlight --no-browser --port <port> …`.
 
@@ -151,3 +151,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — integrated 13 (side panel, always on the right): merge 7f0c08f, app.js auto-merged with the trackpad fix; smoke 14/14; a `dev` viewer on 8811 started with the panel shown (landscape), the toolbar button and the `\` key each toggled it both ways (view 659 ↔ 1024 px wide), no script errors. Removed the stale `server.json` that viewer left behind (there was none before).
 - 2026-12-01 — integrated 14 (blur controls redesign): merge 2be2d62, clean (README, CHANGELOG, app.js, style.css auto-merged with the side panel); smoke 14/14. `dev` viewer on 8811: B button per map, field hidden until opened, Apply 40 → server B = 40 (range −179.1…1000 at 1.8 Å), reset to 0, side panel still toggles, no script errors. This merge changes Python files: the user's `dev` viewer needs a restart, not just a reload, to show it.
 - 2026-12-01 — the user's `dev` viewer (8803) already runs 2be2d62, no restart needed. Finished worktrees were removed by their sessions (branches kept). Recorded 17 (toolbar menus).
+- 2026-12-01 — a reported smoke regression (active model) was the script importing the main checkout's older code (the editable install) when run without `PYTHONPATH`. `tools/smoke.py` now puts its own checkout first on the path and refuses to run against another copy; a plain run on `dev` passes 14/14.

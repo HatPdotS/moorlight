@@ -1,6 +1,6 @@
 """Headless smoke check for integration: drive a Session through the features this checkout has.
 
-    python tools/smoke.py MODEL MTZ [--workdir DIR]
+    python tools/smoke.py MODEL MTZ [--workdir DIR]      # checks the checkout this script is in
 
 MODEL and MTZ may be local paths or host:/path. The MTZ needs map coefficients and, for the reciprocal-space checks,
 observed data (F/SIGF or I/SIGI). Features are detected from the command table, so the same script runs on every
@@ -19,6 +19,11 @@ import traceback
 
 os.environ.setdefault("TORCHREF_DEVICE", "cpu")
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+# Test the checkout this script is in. The shared .venv installs Moorlight in editable mode from the main checkout,
+# so a plain `python tools/smoke.py` in a worktree would otherwise import (and check) the main checkout's code.
+CHECKOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, CHECKOUT)
 
 RESULTS = []
 
@@ -55,7 +60,11 @@ def main():
     import moorlight
     from moorlight.session import Session, COMMANDS
     work = a.workdir or tempfile.mkdtemp(prefix="moorlight_smoke_")
+    where = os.path.dirname(os.path.dirname(os.path.abspath(moorlight.__file__)))
     print(f"moorlight from {os.path.dirname(moorlight.__file__)}; {len(COMMANDS)} commands; workdir {work}")
+    if os.path.realpath(where) != os.path.realpath(CHECKOUT):
+        print(f"ERROR: this checks {where}, not the checkout the script is in ({CHECKOUT})")
+        return 1
     s = Session(workdir=work)
     s.say = lambda t: print("  log:", t[:160])
     m = check("load model", lambda: s.load_model(a.model)["atoms"])
