@@ -48,7 +48,7 @@ worktree runs the main checkout's code, not the worktree's. To run the worktree'
 pick a free port (8799 and 8800 belong to viewers the user is working in; never restart those without asking):
 
 ```bash
-PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
+PYTHONPATH=$PWD <main checkout>/.venv/bin/python -P -m moorlight --no-browser --port 8810 MODEL MTZ
 ```
 
 A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
@@ -108,7 +108,7 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - **Performance on large models.** Every evaluation computes F_calc for the whole model (17k atoms: ~0.12 s on Metal,
   ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
   zone; that is a TorchRef change.
-- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
+- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (a side session offered to).
 - **TorchRef: scaler targets ignore the refinement's device.** `ScalerURegularizationTarget` and `ScalerLogScaleTrendTarget` take no device and record TorchRef's global default. Worked around in Moorlight (12); the clean fix is in TorchRef's `_create_loss_state` (pass the refinement's device).
 - **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
 
