@@ -64,6 +64,28 @@ def main():
         return report()
     mol = s.mol()
     ch, r0 = mol.keys[0][0], mol.keys[0][1]
+
+    def contours():
+        """Map meshes as the viewer asks for them: lines on both sides of the level, valid indices, and the same crossing
+        points as marching cubes (where the branch has the chicken-wire contour)."""
+        import numpy as np
+        from skimage.measure import marching_cubes
+        out = []
+        for x in [x for x in s.maps.values() if x.f][:2] + [x for x in s.maps.values() if x.kind == "diff"][:1]:
+            centre = mol.xyz.mean(0)
+            t0 = time.perf_counter()
+            meshes = x.mesh(centre, 8.0, 1.0 if x.kind != "diff" else 2.5)
+            dt = time.perf_counter() - t0
+            for sign, verts, edges in meshes:
+                assert len(edges) % 2 == 0 and (not len(edges) or int(edges.max()) < len(verts)), "bad line indices"
+            arr, origin, step = x.box(centre, 8.0)
+            lev = x.mean + 1.0 * x.rms if x.kind != "diff" else x.mean + 2.5 * x.rms
+            mv = marching_cubes(arr, lev)[0] if arr.max() > lev else np.zeros((0, 3))
+            n_plus = len(meshes[0][1])
+            assert abs(n_plus - len(mv)) <= max(5, 0.01 * len(mv)), f"{n_plus} crossing points, marching cubes {len(mv)}"
+            out.append(f"{x.name} {n_plus} pts {1000 * dt:.0f} ms")
+        return "; ".join(out)
+    check("map contours", contours)
     settings = check("refinement settings", lambda: {k: v for k, v in s.rsr_settings().items()
                                                      if k in ("space", "device", "data", "data_columns")})
     if has_param("set_refinement_options", "space"):

@@ -2,6 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
+- **Faster map contours:** the chicken wire is now contoured directly as lines on the grid planes (marching squares in
+  three orientations, as Coot draws it) with vectorised torch code, instead of marching cubes followed by a
+  de-duplication of triangle edges that dominated the time. Same crossing points, about a third fewer lines: the
+  diagonals inside the grid cubes are gone, so the wire now looks like Coot's (lines on grid planes). A 0.9 Å
+  difference map with a 14 Å radius: 2.0 s -> 0.13 s per recentre; HEWL at 1.8 Å: 80 -> 6 ms. The viewer asks for
+  all visible maps at once. `MOORLIGHT_CONTOUR_DEVICE` (cpu / mps / cuda) picks the device; the CPU is the default
+  (Metal is slower for one box).
 - **Blur / sharpen maps:** *Blur* / *Sharpen* (±20 Å²) and a B field under each map's level slider, `blur_map map_id= b=`:
   the map's coefficients times exp(−B/(4d²)), applied to the map as read (B = 0 restores it); no amplification beyond
   the data's resolution; MTZ and CCP4 maps; kept through `reload` and *Update phases*; saved in session manifests
