@@ -290,6 +290,7 @@ function setMolecule(data) {
 // display settings owned by the server (set_molecule), so `state` reports what the user sees
 function setDisplayFields(mol, d) {
   mol.group.visible = d.visible !== false;
+  if (mol.data) mol.data.visible = mol.group.visible;   // one truth: the copy from the last full model message goes stale
   mol.color = d.color || null;
   if ("style" in d) mol.style = d.style || "sticks";   // null = the default style (also after a figure look is undone)
   if (d.hydrogens != null) mol.hideH = !d.hydrogens;
@@ -1313,7 +1314,7 @@ function renderMolList() {
     const div = document.createElement("div");
     div.className = "item" + (id === S.activeMol ? " active-mol" : "");
     const sw = `#${carbonColor(id).toString(16).padStart(6, "0")}`;
-    div.innerHTML = `<input type="checkbox" ${d.visible !== false && mol.group.visible ? "checked" : ""}>` +
+    div.innerHTML = `<input type="checkbox" ${mol.group.visible ? "checked" : ""}>` +
       `<span class="swatch" style="background:${sw}"></span><span class="name" title="${d.path ?? ""}">${id}: ${d.name}</span>` +
       `<span class="abs">${d.atoms.length} at</span>` +
       (d.element.includes("H") ? `<label title="show hydrogens"><input type="checkbox" ${mol.hideH ? "" : "checked"}>H</label>` : "") +
