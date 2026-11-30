@@ -83,10 +83,11 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .msg.assistant code { font-size: 12px; }
 .msg.tool { color: var(--muted); font: 11px ui-monospace, Menlo, monospace; padding: 1px 8px; margin: 1px 0; }
 .msg.tool_error, .msg.system { color: var(--danger); font-size: 12px; }
-@media (max-width: 800px) {
-  #main { flex-direction: column; }
-  #side { width: 100%; height: 45%; border-left: 0; border-top: 1px solid var(--border); }
-}
+/* panel toggle: the toolbar's last button, pushed to the right end of its bottom row */
+#side-toggle { margin-left: auto; min-width: 30px; }
+#side-toggle[aria-expanded="false"] { border-color: var(--accent); color: var(--accent); }   /* panel hidden: findable */
+body.side-hidden #side, body.side-hidden #splitter { display: none; }
+#side { max-width: 70vw; }                           /* narrow windows keep some view when the panel is shown */
 #tour { border: 1px solid var(--accent); border-radius: 4px; padding: 4px 6px; margin: 4px 0; }
 #tour-name { font-weight: 600; margin: 2px 0; }
 #tour-text { font-size: 12px; line-height: 1.35; }

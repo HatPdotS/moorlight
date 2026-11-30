@@ -1606,6 +1606,7 @@ window.addEventListener("keydown", async (e) => {
     else if (k === "c" || k === "C") { S.cross = !S.cross; redraw(); }
     else if (k === "l" || k === "L") clearLabels();
     else if (k === "?") $("#help").classList.toggle("hidden");
+    else if (k === "\\") toggleSidePanel();
     else if ((k === "z" || k === "Z") && (e.metaKey || e.ctrlKey)) { e.preventDefault(); await cmd(e.shiftKey ? "redo" : "undo"); }
     else if (k === "u" || k === "U") await cmd("undo");
     else if (k === "w" || k === "W") await cmd("add_water");
@@ -2434,6 +2435,32 @@ async function init() {
   render();
   new ResizeObserver(() => { resize(); redraw(); }).observe(vp);
 }
+
+// Panel toggle (last toolbar button, key \): the panel is always a column on the right of the view; only whether it is
+// shown changes. It starts shown in landscape windows (wider than tall) and hidden in portrait ones; a choice made with
+// the button is remembered per browser, separately for landscape and portrait.
+const sidePortrait = matchMedia("(orientation: portrait)");
+const sideKey = () => "moorlight.sidePanel." + (sidePortrait.matches ? "portrait" : "landscape");
+function sidePanelShown() {
+  let c = null;
+  try { c = localStorage.getItem(sideKey()); } catch {}
+  return c ? c === "shown" : !sidePortrait.matches;
+}
+function applySidePanel() {
+  const shown = sidePanelShown(), btn = $("#side-toggle");
+  document.body.classList.toggle("side-hidden", !shown);
+  btn.innerHTML = shown ? "&raquo;" : "&laquo;";
+  btn.title = shown ? "Hide the panel (\\)" : "Show the panel (\\)";
+  btn.setAttribute("aria-expanded", String(shown));
+}
+function toggleSidePanel() {
+  const show = !sidePanelShown();
+  try { localStorage.setItem(sideKey(), show ? "shown" : "hidden"); } catch {}
+  applySidePanel();
+}
+$("#side-toggle").onclick = toggleSidePanel;
+sidePortrait.addEventListener("change", applySidePanel);
+applySidePanel();
 
 // Drag the splitter to resize the side panel; width is remembered per browser.
 (function sidePanelSplitter() {

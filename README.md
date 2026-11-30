@@ -86,6 +86,12 @@ to the scroll, pinch zooms and two-finger click-drag translates; on a touch scre
 and translate, tap is a click and double-tap centres. Press `?` for keys and the controls in use; it also lets you fix
 the choice.
 
+**Side panel.** The side panel is always a column on the right of the view; only whether it is shown changes. It
+starts shown when the window is wider than tall and hidden when it is taller than wide (a portrait phone or a narrow
+browser pane). The » button at the right end of the toolbar (or the `\` key) hides it and gives the view the whole
+width; « brings it back. A choice made with the button is remembered per browser, separately for landscape and portrait
+windows.
+
 ## Sessions: process on a cluster, look locally
 
 A session manifest (`*.moorlight.json`) says what to open and how to show it: models with names, colours and
