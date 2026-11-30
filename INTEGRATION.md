@@ -34,7 +34,9 @@ Rules:
 | 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (15cac32, f7bf740; rebuilt with neutral examples) | in `dev` (d00dc44) | – |
 | 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
 | 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
-| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (from `dev` 34c86f4), worktree `.claude/worktrees/map-blur` | committed 2ceee15, merges cleanly, smoke 11/11; held: session manifests must keep a map's B (session `local_bdfdf109`) | – |
+| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (2ceee15, 19a0851) | in `dev` (d1497a7) | – |
+| 10 | Fix: session manifests keep the `active` model and reuse files already open (matched by local path or origin) | `fix-manifest-active` (f56c9a9, from `dev`) | in `dev` (597e9ef) | – |
+| 11 | Faster contouring: `chicken_wire()` (marching squares on grid planes, vectorised torch, CPU by default, `MOORLIGHT_CONTOUR_DEVICE`) replaces marching cubes + `np.unique` in `XMap.mesh()` (figures keep marching cubes); the viewer fetches all visible maps at once; 10 fine maps 4.3 s → 0.74 s | `exp/fast-contour` (from `dev` d1497a7), worktree `.claude/worktrees/fast-contour`, test viewer 8803 | in progress, uncommitted until the user says go (session `local_7cd57ad5`); also edits `tools/smoke.py` (new "map contours" check), so merging `dev` will touch the same file | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -47,6 +49,8 @@ pick a free port (8799 and 8800 belong to viewers the user is working in; never 
 ```bash
 PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
 ```
+
+A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
 
 The `moorlight-blur` entry in the main checkout's `.claude/launch.json` is a working template for the browser pane: `/usr/bin/env PYTHONPATH=<worktree> <venv python> -P -m moorlight --no-browser --port <port> …`.
 
@@ -104,6 +108,7 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
   ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
   zone; that is a TorchRef change.
 - **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
+- **Scaler targets on the CPU under Metal (5).** With the reciprocal engine on Metal, TorchRef warns that `adp/scaler_U` and `adp/scaler_log_scale` are on the CPU while the loss state is on `mps:0` (seen by the fast-contour session). With ADPs frozen they do not move atoms; to check whether they cost time or should be moved to the device (or dropped from a coordinates-only loss).
 - **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
 
 ## Log
@@ -122,3 +127,9 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-11-30 — reviewed 4680999 (tours are session manifests; user chose one format): smoke 11/11 with a new tour round-trip check, `dev` 10/10 with it; no code uses `tour_save`'s return value, both result-tour skills identical. Still held for the neutral examples.
 - 2026-11-30 — integrated 6 (exp/session-manifest 15cac32 + f7bf740, rebuilt so the project paths never enter history): merge d00dc44, smoke 11/11 on the branch and on `dev`, `dev` viewer loads with no console errors (spare port 8811, `server.json` restored). Removed the `wip/snapshot-*` branch and the check worktree; no branch contains the project names. Recorded 9 (map blur).
 - 2026-11-30 — reviewed 9 (exp/map-blur 2ceee15): merges cleanly onto `dev` 881edfc, smoke 11/11, but a blur is lost through save_session / load_session (B=60 reopens as 0). Held for that follow-up; added the round trip to `tools/smoke.py` (runs when `blur_map` exists).
+- 2026-11-30 — integrated 9 (exp/map-blur 19a0851, with the manifest follow-up: `b_blur` saved and reapplied): merge d1497a7, smoke 12/12 incl. the blur round trip; front end identical to the branch's viewer-checked commit. Tour stops restore display only and do not carry B (fine for now).
+- 2026-11-30 — integrated 10 (fix-manifest-active): `active` on a model entry was lost unless last (reported by the dev-viewer session), and reopening a manifest that names remote-cache files by their local path loaded them again (found while reproducing). New smoke check fails before, passes after; `dev` 13/13.
+- 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev` (merged below).
+- 2026-11-30 — merged the map-blur README follow-up (f98e892).
+- 2026-11-30 — recorded the fast-contour details (11) and the Metal scaler-target warning (open question on 5).
+- 2026-11-30 — 11 (fast contour): contours the blurred grid the user sees, σ relative to it (HEWL 2mFo-DFc at 1.5 σ: as read 7608 points, B +80 6344, B −20 7147, back to 0 identical). Waiting for the user's go, then commit + merge dev.

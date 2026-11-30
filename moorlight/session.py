@@ -931,11 +931,14 @@ class Session:
                     self.add_dictionary(R(d))
                 except Exception as e:
                     errors.append(f"dictionary {d}: {e}")
+            # a file already open: the manifest names it by its local path or by where it came from (host:/path)
+            is_file = lambda local, p: bool(local) and p in (local, self._origin(local))
+            active = None
             for e in man.get("models", []):
                 try:
                     p, name = R(e["path"]), e.get("name")
                     same = next((m for m in self.molecules.values() if name and m.name == name
-                                 and (legacy or self._origin(m.path) == p)), None)
+                                 and (legacy or is_file(m.path, p))), None)
                     if same is not None:
                         mid = same.id
                         kept["models"].append(mid)
@@ -946,16 +949,18 @@ class Session:
                     if kw:
                         self.set_molecule(mid, **kw)
                     if e.get("active"):
-                        self.set_active_molecule(mid)
+                        active = mid
                 except Exception as ex:
                     errors.append(f"model {e.get('path')}: {type(ex).__name__}: {ex}")
+            if active is not None:          # after the loop: every load_model makes its own model active
+                self.set_active_molecule(active)
             maps = man.get("maps", [])
             any_shown = any("visible" in e for e in maps)
             for i, e in enumerate(maps):
                 try:
                     p, name, kind = R(e["path"]), e.get("name"), e.get("kind")
                     same = next((x for x in self.maps.values() if name and x.name == name
-                                 and (legacy or (self._origin(getattr(x, "path", None)) == p
+                                 and (legacy or (is_file(getattr(x, "path", None), p)
                                                  and (x.f or None) == (e.get("f") or None)))), None)
                     if same is not None:
                         infos = [same.info()]

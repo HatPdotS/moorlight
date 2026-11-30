@@ -126,6 +126,25 @@ def main():
             assert len(s.molecules) == n_mol and len(s.maps) == n_map, (n_mol, n_map, len(s.molecules), len(s.maps))
             return f"{len(r['models'])} models, {len(r['maps'])} maps"
         check("save and reopen session manifest", roundtrip)
+
+        def active_and_reuse():
+            import json
+            man = {"moorlight_session": 1, "title": "smoke: active model",
+                   "models": [{"path": os.path.abspath(a.model) if ":" not in a.model else a.model,
+                               "name": "smoke first", "active": True},
+                              {"path": os.path.abspath(a.model) if ":" not in a.model else a.model,
+                               "name": "smoke second"}]}
+            p = os.path.join(work, "smoke_active.moorlight.json")
+            json.dump(man, open(p, "w"))
+            n = len(s.molecules)
+            s.load_session(p)
+            name = lambda: s.molecules[s.active_mol].name
+            assert name() == "smoke first", f"active after opening: {name()} (the entry marked active is 'smoke first')"
+            s.load_session(p)
+            assert len(s.molecules) == n + 2, f"reopening loaded models again: {len(s.molecules) - n} new instead of 2"
+            assert name() == "smoke first", f"active after reopening: {name()}"
+            return "active entry kept, open models reused"
+        check("manifest: active model, reopen reuses open files", active_and_reuse)
     if all(c in COMMANDS for c in ("blur_map", "save_session", "load_session")):
         def blur():
             x = next(iter(s.maps.values()))
