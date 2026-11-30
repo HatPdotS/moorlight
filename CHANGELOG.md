@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- **Delete one thing after another:** the Delete tool stays on after a deletion, like Fix atoms and Distance, until Esc
+  or Delete again; Shift-click deletes an atom, Alt-click a side chain, Undo restores.
 - **Menu bar and quick bar:** the toolbar's 27 buttons become the menus *File*, *Build* (with *Add*: water, ion,
   ligand), *Refine* and *Figure*, each item with its key; the menu holding the active tool is lit. A quick bar next to
   the menus holds the tools you pin (☆ in a menu; right-click removes), kept per user in `~/.moorlight/ui.json` and the
