@@ -8,6 +8,7 @@ pip install moorlight                 # pulls in TorchRef, gemmi, torch (CPU is 
 moorlight path/to/torchref/run/     # refined.pdb + refined.mtz, or D.pdb + L_refined.pdb + difference_data.mtz
 moorlight model.pdb maps.mtz lig.cif  # or individual files
 moorlight dark.pdb dark.mtz:dark light.mtz:light   # file.mtz:label names the maps
+moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (see "Remote data over SSH")
 ```
 
 ## What it does
@@ -59,6 +60,34 @@ moorlight dark.pdb dark.mtz:dark light.mtz:light   # file.mtz:label names the ma
 - **Claude tab.** A chat running headless Claude Code with every viewer command as a tool. Each message carries your current view (visible maps and levels, centre, selected atoms), so "this map" means what you're looking at. Claude can take screenshots of the view. The *shell* box lets it run commands such as TorchRef refinements; it's off by default.
 
 Press `?` in the viewer for keys and mouse controls.
+
+## Remote data over SSH
+
+Data on a cluster or beamline machine opens without copying it by hand. *Open…* lists folders on this computer or on a
+remote one: pick a remote under *Location* (or *Add a remote folder (SSH)…*: a name, the host and a start folder), click
+through folders, click a model, MTZ, map, CIF or tour to open it, or *Open this folder* for a whole refinement run
+(TorchRef, phenix or refmac output: only the files it uses are copied).
+
+- Moorlight uses your own `ssh`, so `~/.ssh/config` (aliases, ProxyJump, keys, agent, Kerberos, ControlMaster) applies.
+  Logins must not need typing: for a host that asks for a password or a one-time code, open a shared connection once
+  in a terminal (`ssh -fN host` with ControlMaster set up; the error message gives the full command) and Moorlight
+  uses it.
+- One connection per host runs a small Python helper on the remote side (sent over the connection; nothing is
+  installed; python 2.7 or 3 must be there). Login shells on clusters can take seconds to start; this is paid once,
+  then folder listings take a fraction of a second. The connection closes when Moorlight exits or after 15 minutes
+  unused.
+- Files are copied to `~/.moorlight/remote/<host>/<remote path>` and fetched again only when they changed.
+  `reload` fetches a changed model or MTZ again (e.g. after a refinement job on the cluster finished).
+- *Save* offers the remote folder for a model opened from there (`…_coot.pdb`) and writes it back over SSH.
+- Remote paths work wherever a path does: on the command line, in `moorlight cmd` and for Claude, as `host:/path`,
+  `host:~/path`, `ssh://user@host:port/path`, or `name:path` for a remote added under a name (kept in
+  `~/.moorlight/remotes.json`). Commands: `browse`, `open_path`, `remote_add`, `remotes_list`, `remote_remove`.
+
+```bash
+moorlight merlin:~/runs/lig42/                       # alias from ~/.ssh/config
+moorlight cmd remote_add name=merlin host=merlin path=/data/user/me
+moorlight cmd open_path path=merlin:runs/lig42/refined.mtz label=lig42
+```
 
 ## Using it from any Claude Code session (MCP)
 

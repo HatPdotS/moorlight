@@ -120,3 +120,27 @@ body.preview #labels { display: none; }
 #preview-labels line { stroke: #111; stroke-width: 1; }
 #preview-labels span { position: absolute; transform: translateY(-50%); font: 13px Helvetica, Arial, sans-serif; color: #111;
   white-space: nowrap; }
+
+/* Open dialog: local folders and remote ones over SSH */
+#open-dlg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 11; }
+#open-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px;
+  width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 6px; }
+#open-box h2 { margin: 0; font-size: 15px; }
+#open-add { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 4px; padding: 8px; }
+#open-add p { margin: 0; }
+#open-add label { display: flex; gap: 6px; align-items: center; }
+#open-add label > input { flex: 1; }
+#open-browse { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+#open-list { height: min(52vh, 420px); overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: #111317; outline: none; }
+#open-list:focus-visible { border-color: var(--accent); }
+#open-list .ent { display: grid; grid-template-columns: minmax(0, 1fr) 4.5em 5.5em 6.5em; gap: 8px; align-items: center;
+  padding: 3px 8px; cursor: pointer; font: 12px ui-monospace, Menlo, monospace; }
+#open-list .ent:hover, #open-list .ent.sel { background: #3a3420; }
+#open-list .ent .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#open-list .ent.dir .nm { color: var(--accent); }
+#open-list .ent.dim { opacity: .45; cursor: default; }
+#open-list .ent .kd, #open-list .ent .sz, #open-list .ent .dt { color: var(--muted); text-align: right; }
+#open-list .empty { padding: 10px; color: var(--muted); }
+#open-msg.err, #open-add-msg.err { color: var(--danger); }
+@media (max-width: 560px) { #open-list .ent { grid-template-columns: minmax(0, 1fr) 5.5em; } #open-list .ent .kd, #open-list .ent .dt { display: none; } }
+#open-add-msg { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }

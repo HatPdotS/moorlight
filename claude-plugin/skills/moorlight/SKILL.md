@@ -59,7 +59,9 @@ Values are read as JSON when possible (numbers, `true`, lists), otherwise as str
 
 What the commands cover:
 - **Loading:** `load_model`, `load_mtz` (TorchRef, phenix, Fo-Fo and polder columns detected; `label`, `columns`, `d_min`),
-  `load_map`, `load_torchref`, `reload` after a refinement finished.
+  `load_map`, `load_torchref`, `reload` after a refinement finished; `open_path` opens any of these by type. Paths on
+  another machine work over SSH as `host:/path` or `name:path` (named remotes: `remotes_list`, `remote_add`); `browse`
+  lists a local or remote folder.
 - **Showing:** `goto`, `goto_atom`, `frame_atoms`, `set_center`, `set_map` (visible, level in σ, colour), `rename_map`,
   `set_molecule` / `solo` (visibility, carbon colour), `label_atoms`, `show_distance`, `screenshot`;
   `slice` draws the map on a plane (as in shared pages): `slice atoms='["A/401 C1", "A/401 C2", "A/401 C3"]'` lays it

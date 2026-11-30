@@ -166,6 +166,7 @@ function onServer(m) {
     case "annotate": annotate(m); break;
     case "tour": renderTour(m); break;
     case "log": addLog(m.text); break;
+    case "status": status(m.text); if (!$("#open-dlg").classList.contains("hidden")) openMsg(m.text); break;
     case "rsr_start": startRSR(m); renderUndo(); break;
     case "rsr_coords": rsrCoords(m); break;
     case "rsr_status": rsrStatus(m); break;
@@ -1130,7 +1131,8 @@ $("#btn-undo").onclick = () => cmd("undo");
 $("#btn-redo").onclick = () => cmd("redo");
 $("#btn-save").onclick = () => {
   const mol = S.mols.get(S.activeMol);
-  const def = mol?.data.path ? mol.data.path.replace(/(\.[^.]+)$/, "_coot$1") : "model.pdb";
+  const src = mol?.data.origin || mol?.data.path;      // a model opened over SSH is saved back there by default
+  const def = src ? src.replace(/(\.[^./]+)$/, "_coot$1") : "model.pdb";
   promptPopup("Save model", [{ key: "path", label: "path", value: def }], async (v) => status("saved " + await cmd("save_model", { path: v.path })));
 };
 function openFigureDialog(tour) {
@@ -1186,13 +1188,183 @@ $("#figure-form").onsubmit = async (e) => {
     }
   } catch (err) { /* cmd shows the error */ }
 };
-$("#btn-open").onclick = () => promptPopup("Open file or TorchRef directory", [{ key: "path", label: "path" }], async (v) => {
-  const p = v.path;
-  if (/\.mtz$/i.test(p)) await cmd("load_mtz", { path: p });
-  else if (/\.(map|ccp4|mrc)$/i.test(p)) await cmd("load_map", { path: p });
-  else if (/\.(pdb|ent|cif|mmcif)$/i.test(p)) await cmd("load_model", { path: p });
-  else await cmd("load_torchref", { path: p });
+// ------------------------------------------------------------- Open dialog: local folders and remote ones over SSH
+const OPEN = { loc: "local", path: null, parent: null, entries: [], shown: [], sel: -1, busy: false, remotes: [], last: {} };
+try { OPEN.last = JSON.parse(localStorage.getItem("moorlight.open") || "{}"); } catch { OPEN.last = {}; }
+const OPENABLE = new Set(["folder", "model", "cif", "mtz", "map", "tour"]);
+const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(name, args = {}) {      // like cmd, but errors stay in the dialog instead of the status line
+  const r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cmd: name, args, source: "ui" }) }).then((r) => r.json());
+  if (!r.ok) throw new Error(r.error.replace(/^(RemoteError|ValueError|FileNotFoundError|NotADirectoryError|PermissionError): /, ""));
+  return r.result;
+}
+function openMsg(text, err = false) {
+  const el = $("#open-msg");
+  el.textContent = text || "";
+  el.classList.toggle("err", err);
+}
+function rememberOpen() {
+  try { localStorage.setItem("moorlight.open", JSON.stringify(OPEN.last)); } catch {}
+}
+const fmtSize = (n) => n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(0)} kB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`;
+function fmtDate(t) {
+  const d = new Date(t * 1000), p = (v) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+async function loadRemotes() {
+  try { OPEN.remotes = await api("remotes_list"); } catch { OPEN.remotes = []; }
+  $("#open-loc").innerHTML = `<option value="local">This computer</option>` +
+    OPEN.remotes.map((r) => `<option value="${escHtml(r.name)}">${escHtml(r.name)}  (${escHtml(r.host)}, SSH)</option>`).join("") +
+    `<option value="+add">Add a remote folder (SSH)…</option>`;
+}
+async function openDialog() {
+  $("#open-dlg").classList.remove("hidden");
+  $("#open-add").classList.add("hidden");
+  await loadRemotes();
+  const known = (l) => l === "local" || OPEN.remotes.some((r) => r.name === l);
+  const loc = known(OPEN.last.loc) ? OPEN.last.loc : "local";
+  await setLocation(loc, OPEN.last.paths?.[loc]);
+}
+function closeOpenDialog() { $("#open-dlg").classList.add("hidden"); }
+
+async function setLocation(loc, path) {
+  if (loc === "+add") {
+    $("#open-loc").value = OPEN.loc;
+    $("#open-add").classList.remove("hidden");
+    $("#open-add-msg").textContent = "";
+    $("#open-add-name").focus();
+    return;
+  }
+  OPEN.loc = loc;
+  $("#open-loc").value = loc;
+  $("#open-loc-remove").classList.toggle("hidden", loc === "local");
+  OPEN.last.loc = loc;
+  rememberOpen();
+  if (!(await browseTo(path || (loc === "local" ? null : `${loc}:`))) && path) await browseTo(loc === "local" ? null : `${loc}:`);
+}
+
+async function browseTo(path) {
+  if (OPEN.busy) return false;
+  OPEN.busy = true;
+  const r0 = OPEN.remotes.find((r) => r.name === OPEN.loc);
+  openMsg(r0 ? `Listing on ${r0.host}… (the first connection can take a few seconds)` : "Listing…");
+  try {
+    const r = await api("browse", path ? { path } : {});
+    Object.assign(OPEN, { path: r.path, parent: r.parent, entries: r.entries, sel: -1 });
+    $("#open-path").value = r.path;
+    (OPEN.last.paths ||= {})[OPEN.loc] = r.path;
+    rememberOpen();
+    renderOpenList();
+    openMsg("");
+    return true;
+  } catch (e) {
+    openMsg(e.message, true);
+    return false;
+  } finally {
+    OPEN.busy = false;
+  }
+}
+
+function renderOpenList() {
+  const all = $("#open-all").checked;
+  OPEN.shown = OPEN.entries.filter((e) => all || OPENABLE.has(e.kind))
+    .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const list = $("#open-list");
+  if (!OPEN.shown.length) {
+    list.innerHTML = `<div class="empty">${OPEN.entries.length ? "No models, maps or folders here (tick “all files”)." : "Empty folder."}</div>`;
+    return;
+  }
+  list.innerHTML = OPEN.shown.map((e, i) =>
+    `<div class="ent${e.dir ? " dir" : ""}${OPENABLE.has(e.kind) ? "" : " dim"}${i === OPEN.sel ? " sel" : ""}" data-i="${i}" title="${escHtml(e.path)}">` +
+    `<span class="nm">${escHtml(e.name)}${e.dir ? "/" : ""}</span><span class="kd">${e.dir ? "" : escHtml(e.kind || "")}</span>` +
+    `<span class="sz">${e.dir ? "" : fmtSize(e.size)}</span><span class="dt">${fmtDate(e.mtime)}</span></div>`).join("");
+}
+
+async function openEntry(e) {
+  if (!e || OPEN.busy) return;
+  if (e.dir) { await browseTo(e.path); return; }
+  if (!OPENABLE.has(e.kind)) return;
+  await openTarget(e.path, e.name);
+}
+async function openTarget(path, name) {
+  OPEN.busy = true;
+  openMsg(`Opening ${name || path}…`);
+  try {
+    await api("open_path", { path });
+    closeOpenDialog();
+    status(`opened ${path}`);
+  } catch (err) {
+    openMsg(err.message, true);
+  } finally {
+    OPEN.busy = false;
+  }
+}
+function selectEntry(i) {
+  if (!OPEN.shown.length) return;
+  OPEN.sel = Math.max(0, Math.min(OPEN.shown.length - 1, i));
+  renderOpenList();
+  $(`#open-list .ent[data-i="${OPEN.sel}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+$("#btn-open").onclick = openDialog;
+$("#open-cancel").onclick = closeOpenDialog;
+$("#open-dlg").addEventListener("mousedown", (e) => { if (e.target === $("#open-dlg")) closeOpenDialog(); });
+$("#open-dlg").addEventListener("keydown", (e) => {
+  e.stopPropagation();                       // keep viewer shortcuts (Space, Esc, W…) out of the dialog
+  if (e.key === "Escape") closeOpenDialog();
 });
+$("#open-loc").onchange = (e) => setLocation(e.target.value, OPEN.last.paths?.[e.target.value]);
+$("#open-up").onclick = () => OPEN.parent && browseTo(OPEN.parent);
+$("#open-all").onchange = renderOpenList;
+$("#open-dir").onclick = () => OPEN.path && openTarget(OPEN.path, OPEN.path.split("/").pop() || OPEN.path);
+const goPath = () => {
+  const p = $("#open-path").value.trim();
+  if (!p) return;
+  if (/\.(pdb|ent|cif|mmcif|mtz|map|ccp4|mrc|json)$/i.test(p)) openTarget(p);
+  else browseTo(p);
+};
+$("#open-go").onclick = goPath;
+$("#open-path").addEventListener("keydown", (e) => { if (e.key === "Enter") goPath(); });
+$("#open-list").addEventListener("click", (e) => {
+  const row = e.target.closest(".ent");
+  if (row) openEntry(OPEN.shown[+row.dataset.i]);
+});
+$("#open-list").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); selectEntry(OPEN.sel + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); selectEntry(OPEN.sel - 1); }
+  else if (e.key === "Enter" && OPEN.sel >= 0) openEntry(OPEN.shown[OPEN.sel]);
+  else if (e.key === "Backspace" && OPEN.parent) { e.preventDefault(); browseTo(OPEN.parent); }
+});
+$("#open-loc-remove").onclick = async () => {
+  if (!confirm(`Forget the remote "${OPEN.loc}"? Files already fetched stay in the cache.`)) return;
+  try { await api("remote_remove", { name: OPEN.loc }); } catch (e) { openMsg(e.message, true); return; }
+  await loadRemotes();
+  await setLocation("local", OPEN.last.paths?.local);
+};
+$("#open-add-cancel").onclick = () => $("#open-add").classList.add("hidden");
+$("#open-add-ok").onclick = async () => {
+  const name = $("#open-add-name").value.trim(), host = $("#open-add-host").value.trim(), path = $("#open-add-path").value.trim() || "~";
+  const msg = $("#open-add-msg");
+  if (!name || !host) { msg.textContent = "Give a name and a host."; msg.classList.add("err"); return; }
+  msg.classList.remove("err");
+  msg.textContent = `Connecting to ${host}… (a first login can take a few seconds)`;
+  $("#open-add-ok").disabled = true;
+  try {
+    await api("remote_add", { name, host, path });
+    $("#open-add").classList.add("hidden");
+    await loadRemotes();
+    await setLocation(name);
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.classList.add("err");
+  } finally {
+    $("#open-add-ok").disabled = false;
+  }
+};
+$("#open-add").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("#open-add-ok").click(); });
 $("#btn-accept").onclick = () => cmd("accept_refinement");
 $("#btn-reject").onclick = () => cmd("reject_refinement");
 $("#btn-help").onclick = () => $("#help").classList.remove("hidden");
@@ -1314,7 +1486,7 @@ function renderMolList() {
     div.className = "item" + (id === S.activeMol ? " active-mol" : "");
     const sw = `#${carbonColor(id).toString(16).padStart(6, "0")}`;
     div.innerHTML = `<input type="checkbox" ${d.visible !== false && mol.group.visible ? "checked" : ""}>` +
-      `<span class="swatch" style="background:${sw}"></span><span class="name" title="${d.path ?? ""}">${id}: ${d.name}</span>` +
+      `<span class="swatch" style="background:${sw}"></span><span class="name" title="${d.origin ?? d.path ?? ""}">${id}: ${d.name}</span>` +
       `<span class="abs">${d.atoms.length} at</span>` +
       (d.element.includes("H") ? `<label title="show hydrogens"><input type="checkbox" ${mol.hideH ? "" : "checked"}>H</label>` : "") +
       `<button title="Style: sticks → cartoon (main chain as a tube, side chains as sticks) → lines">${mol.style || "sticks"}</button>` +

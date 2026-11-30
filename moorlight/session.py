@@ -19,6 +19,7 @@ from scipy.spatial import cKDTree
 from . import edit
 from .maps import XMap, detect_columns, check_columns, guess_kind, label_tells_kind, split_weight, DEFAULT_VISIBLE
 from .model import BondOrders, Molecule
+from .remote import Remotes, RemoteError, spec as remote_spec
 
 COMMANDS: dict[str, dict] = {}
 
@@ -75,6 +76,27 @@ def parse_atom_spec(spec):
             "atom": atom, "altloc": alt or None}
 
 
+def _is_model_cif(path):
+    """mmCIF with atom coordinates (a model), not only a restraint dictionary."""
+    try:
+        doc = gemmi.cif.read(path)
+        return any(b.find_value("_atom_site.id") is not None or b.find_loop("_atom_site.id") for b in doc)
+    except Exception:
+        return False
+
+
+def _file_kind(name, is_dir):
+    """What the Open dialog shows a file as (None: nothing Moorlight opens)."""
+    if is_dir:
+        return "folder"
+    low = name.lower()
+    for ext, kind in (((".pdb", ".ent"), "model"), ((".cif", ".mmcif"), "cif"), ((".mtz",), "mtz"),
+                      ((".map", ".ccp4", ".mrc"), "map"), ((".json",), "tour")):
+        if low.endswith(ext):
+            return kind
+    return None
+
+
 def _looks_like_difference_map(path, ccp4):
     """Guess whether a CCP4 map is a difference map: name hint, else mean ~ 0 with comparable positive and negative extremes."""
     import re
@@ -90,7 +112,7 @@ def _looks_like_difference_map(path, ccp4):
 
 
 class Session:
-    def __init__(self, workdir=None, sample_rate=3.0):
+    def __init__(self, workdir=None, sample_rate=3.0, remotes=None):
         self.workdir = workdir or os.getcwd()
         self.sample_rate = sample_rate
         self.molecules: dict[int, Molecule] = {}
@@ -125,6 +147,9 @@ class Session:
         self.tour = {"title": "", "stops": []}
         self.tour_index = -1
         self.annotations = {"labels": [], "distances": []}   # atom specs set through the API (kept in views / tour stops)
+        self.remotes = remotes or Remotes()     # SSH file systems (host:/path), with a local cache of fetched files
+        self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
+        self.remotes.note = self.say
 
     # ------------------------------------------------------------ plumbing
     def say(self, text):
@@ -173,6 +198,20 @@ class Session:
     def _path(self, p):
         p = os.path.expanduser(p)
         return p if os.path.isabs(p) else os.path.join(self.workdir, p)
+
+    def _input(self, p):
+        """Local path of a file to read: remote files (host:/path over SSH) are fetched into the cache first."""
+        if self.remotes.is_remote(p):
+            return self.remotes.fetch(p)
+        return self._path(p)
+
+    def _origin(self, local):
+        """Where a loaded file came from: its remote path, or the local path."""
+        return (self.remotes.origin(local) or local) if local else local
+
+    def _can_open(self, p):
+        """A file listed in a tour or view that can be opened: an existing local file, or a remote path."""
+        return self.remotes.is_remote(p) or os.path.exists(self._path(p))
 
     def push_model(self, m: Molecule):
         self.broadcast({"type": "model", "mol": m.to_json()})
@@ -303,7 +342,7 @@ class Session:
         out = {"workdir": self.workdir, "molecules": [], "maps": [], "view": {}}
         for m in self.molecules.values():
             chains = [(ch.name, len(ch)) for ch in m.st[0]]
-            out["molecules"].append({"id": m.id, "name": m.name, "path": m.path, "atoms": len(m.keys),
+            out["molecules"].append({"id": m.id, "name": m.name, "path": self._origin(m.path), "atoms": len(m.keys),
                                      "visible": m.visible, "active": m.id == self.active_mol,
                                      "chains": chains, "fixed_atoms": len(m.fixed),
                                      "spacegroup": m.st.spacegroup_hm, "undo_depth": len(m.undo_stack)})
@@ -576,15 +615,22 @@ class Session:
         return {"folder": d, "figures": out}
 
     # ============================================================== loading
-    @command("Load a model (PDB or mmCIF).", {"path": ("string", "file path")})
+    @command("Load a model (PDB or mmCIF).", {"path": ("string", "file path (remote: host:/path over SSH)")})
     def load_model(self, path):
         self._require_no_rsr()
-        p = self._path(path)
+        p = self._input(path)
         m = Molecule(p, bond_orders=self.bond_orders)
+        m.origin = self.remotes.origin(p)
         self.molecules[m.id] = m
         self.active_mol = m.id
         self.push_model(m)
-        self.say(f"loaded model {m.name} ({len(m.keys)} atoms) as molecule {m.id}")
+        self.say(f"loaded model {m.name} ({len(m.keys)} atoms) as molecule {m.id}"
+                 + (f" from {m.origin}" if m.origin else ""))
+        if m.origin and p.lower().endswith((".pdb", ".ent")):     # phenix writes <stem>.cif with the dictionaries
+            try:
+                self.remotes.fetch(os.path.splitext(m.origin)[0] + ".cif")
+            except (RemoteError, ValueError):
+                pass
         self._import_dictionaries(p)
         if len(self.molecules) == 1 and len(m.xyz):
             self.set_center(*m.xyz.mean(0).tolist())
@@ -617,13 +663,13 @@ class Session:
              "automatically, as are phenix maps (2FOFCWT/FOFCWT, Fo-Fo FoFo/PHFc, polder/omit). Optionally give explicit columns as "
              "'F,PHI', 'F,PHI,kind' or 'F,PHI,kind,name' strings (kind 'diff' or '2fofc'). label names the maps (one map: the "
              "name; several: a prefix). d_min truncates the data, to compare data sets at matched resolution.",
-             {"path": ("string", "MTZ path"),
+             {"path": ("string", "MTZ path (remote: host:/path over SSH)"),
               "columns": ("array", "optional list of 'F,PHI[,kind[,name]]' strings"),
               "label": ("string", "map name (or prefix if several maps are loaded), e.g. 'pH 7 2mFo-DFc'"),
               "d_min": ("number", "resolution cut-off in Å (default: all data)"),
               "show_all": ("boolean", "make all detected maps visible")})
     def load_mtz(self, path, columns=None, show_all=False, label=None, d_min=None):
-        p = self._path(path)
+        p = self._input(path)
         mtz = gemmi.read_mtz_file(p)
         open_kind = set()          # F labels whose kind is only a guess (decided from the values when computed)
         if columns:
@@ -679,12 +725,12 @@ class Session:
         self.say(f"{os.path.basename(p)}: " + ", ".join(f"[{x.id}] {x.name}" for x in new))
         return [x.info() for x in new]
 
-    @command("Load a CCP4/MRC map file.", {"path": ("string", "map path"),
+    @command("Load a CCP4/MRC map file.", {"path": ("string", "map path (remote: host:/path over SSH)"),
                                             "difference": ("boolean", "contour at +/- level; omit to auto-detect "
                                                                   "(file name or symmetric +/- density)"),
                                             "label": ("string", "map name (default: file name)")})
     def load_map(self, path, difference=None, label=None):
-        p = self._path(path)
+        p = self._input(path)
         ccp4 = gemmi.read_ccp4_map(p, setup=True)
         if difference is None:
             difference = _looks_like_difference_map(p, ccp4)
@@ -696,10 +742,25 @@ class Session:
         return x.info()
 
     @command("Open a TorchRef result directory: loads refined.pdb + refined.mtz, or for difference "
-             "refinement D.pdb, L_refined.pdb and difference_data.mtz.", {"path": ("string", "directory")})
+             "refinement D.pdb, L_refined.pdb and difference_data.mtz.",
+             {"path": ("string", "directory (remote: host:/path over SSH; only the files used are copied)")})
     def load_torchref(self, path):
-        d = self._path(path)
-        names = set(os.listdir(d))
+        rem = self.remotes.resolve(path)
+        if rem:
+            host, port, rpath = rem
+            ls = self.remotes.listdir(host, rpath, port)
+            rdir = ls["path"].rstrip("/") or "/"
+            entries = {e["name"]: e for e in ls["entries"] if not e["dir"]}
+            names = set(entries)
+            d = self.remotes.local_path(host, rdir, port)
+
+            def get(n):        # copy one file of the folder into the cache (only if it changed)
+                rp = rdir.rstrip("/") + "/" + n
+                return self.remotes.fetch(remote_spec(host, rp, port), info={**entries[n], "path": rp})
+        else:
+            d = self._path(path)
+            names = set(os.listdir(d))
+            get = None
         models = [n for n in ("D.pdb", "L_refined.pdb", "refined.pdb") if n in names]
         pre = next((n[:-len("difference_data.mtz")] for n in sorted(names) if n.endswith("difference_data.mtz")), None)
         if not models and pre is not None and pre + "dark.pdb" in names and pre + "light.pdb" in names:
@@ -716,13 +777,27 @@ class Session:
             mtzs.remove(pre + "difference_data.mtz")                     # light map is the refinement map for the light model
             mtzs.insert(0, pre + "difference_data.mtz")
         # dictionaries: CIFs in the folder, plus the ones named in TorchRef logs ("CIF file: ...")
-        cifs = [os.path.join(d, n) for n in sorted(names) if n.endswith(".cif") and "refined" not in n]
-        for log in sorted(n for n in names if n.endswith(".log")):
+        cif_names = [n for n in sorted(names) if n.endswith(".cif") and "refined" not in n]
+        logs = sorted(n for n in names if n.endswith(".log"))
+        if get:
+            if not models:
+                raise ValueError(f"no models found in {path}")
+            for n in models + mtzs + cif_names + [n for n in logs if entries[n]["size"] < 50e6]:
+                get(n)
+        cifs = [os.path.join(d, n) for n in cif_names]
+        for log in logs:
             try:
                 with open(os.path.join(d, log), errors="ignore") as fh:
                     for line in fh:
                         if "CIF file:" in line:
-                            cifs.append(line.split("CIF file:", 1)[1].strip())
+                            f = line.split("CIF file:", 1)[1].strip()
+                            if get and f:          # a path on the remote machine
+                                try:
+                                    f = self.remotes.fetch(remote_spec(host, f if f.startswith("/") else
+                                                                       rdir.rstrip("/") + "/" + f, port))
+                                except (RemoteError, ValueError):
+                                    continue
+                            cifs.append(f)
             except OSError:
                 pass
         for f in dict.fromkeys(cifs):
@@ -731,7 +806,7 @@ class Session:
             try:
                 if any(b.name.startswith("comp_") for b in gemmi.cif.read(f)):
                     self.cif_paths.append(f)
-                    self.say(f"restraint dictionary {f}")
+                    self.say(f"restraint dictionary {self._origin(f)}")
             except Exception:
                 pass
         ids = {n: self.load_model(os.path.join(d, n))["mol"] for n in models}
@@ -748,16 +823,23 @@ class Session:
             raise ValueError(f"no models found in {d}")
         return self.state()
 
-    @command("Re-read a molecule and all maps from disk (e.g. after a refinement run finished).",
+    @command("Re-read a molecule and all maps from disk (e.g. after a refinement run finished). Files opened from a "
+             "remote machine are fetched again if they changed there.",
              {"mol": MOL["mol"], "maps": ("boolean", "also reload maps (default true)")})
     def reload(self, mol=None, maps=True):
         self._require_no_rsr()
         m = self.mol(mol)
+        self.remotes.refresh(m.path)
         m.checkpoint()
         m.st = gemmi.read_structure(m.path)
         m.rebuild()
         self.push_model(m)
         if maps:
+            for p in {getattr(x, "path", None) for x in self.maps.values()} - {None}:
+                try:
+                    self.remotes.refresh(p)
+                except (RemoteError, ValueError) as e:
+                    self.say(f"could not fetch {self._origin(p)} again: {e}")
             by_src = {}
             for x in self.maps.values():
                 by_src.setdefault(x.source, []).append(x)
@@ -777,19 +859,113 @@ class Session:
         return "ok"
 
     @command("Register a restraint dictionary (CIF) for ligands / modified residues used in refinement.",
-             {"path": ("string", "CIF path")})
+             {"path": ("string", "CIF path (remote: host:/path over SSH)")})
     def add_dictionary(self, path):
-        p = self._path(path)
+        p = self._input(path)
         if p not in self.cif_paths:
             self.cif_paths.append(p)
         return self.cif_paths
 
-    @command("Save a molecule to PDB or mmCIF.", {"path": ("string", "output path (.pdb or .cif)"), **MOL})
+    @command("Save a molecule to PDB or mmCIF, on this machine or on a remote one (host:/path over SSH).",
+             {"path": ("string", "output path (.pdb or .cif); remote: host:/path"), **MOL})
     def save_model(self, path, mol=None):
         m = self.mol(mol)
-        p = m.write(self._path(path))
+        if self.remotes.is_remote(path):
+            import tempfile
+            ext = ".cif" if path.endswith((".cif", ".mmcif")) else ".pdb"
+            fd, tmp = tempfile.mkstemp(suffix=ext, prefix="moorlight-save-")
+            os.close(fd)
+            try:
+                m.write(tmp)
+                p = self.remotes.upload(tmp, path)
+            finally:
+                os.remove(tmp)
+        else:
+            p = m.write(self._path(path))
         self.say(f"saved {m.name} -> {p}")
         return p
+
+    # ============================================================== files
+    @command("Open a file or folder by its type: a TorchRef / refinement folder, a model (PDB/mmCIF), an MTZ, a CCP4/MRC "
+             "map, a restraint CIF or a tour JSON. Paths may be local or remote (host:/path or a named remote, "
+             "name:path, over SSH).",
+             {"path": ("string", "file or folder"), "label": ("string", "map name for an MTZ or map file")})
+    def open_path(self, path, label=None):
+        rem = self.remotes.resolve(path)
+        if rem:
+            is_dir = self.remotes.stat(rem[0], rem[2], rem[1]).get("dir")
+        else:
+            is_dir = os.path.isdir(self._path(path))
+        low = path.lower().rstrip("/")
+        if is_dir:
+            return self.load_torchref(path)
+        if low.endswith((".pdb", ".ent")):
+            return self.load_model(path)
+        if low.endswith((".cif", ".mmcif")):
+            p = self._input(path)
+            return self.load_model(p) if _is_model_cif(p) else self.add_dictionary(p)
+        if low.endswith(".mtz"):
+            return self.load_mtz(path, label=label)
+        if low.endswith((".map", ".ccp4", ".mrc")):
+            return self.load_map(path, label=label)
+        if low.endswith(".json"):
+            return self.tour_load(path)
+        raise ValueError(f"cannot open {path}: not a model, MTZ, map, CIF, tour or folder")
+
+    @command("List a folder for opening files: local (default: the work folder) or remote (host:/path, or name: for a "
+             "named remote). Hidden files are left out.", {"path": ("string", "folder")}, view_only=True)
+    def browse(self, path=None):
+        rem = self.remotes.resolve(path) if path else None
+        if rem:
+            host, port, rpath = rem
+            ls = self.remotes.listdir(host, rpath, port)
+            base = ls["path"]
+            ents = ls["entries"]
+            here = remote_spec(host, base, port)
+            parent = remote_spec(host, os.path.dirname(base.rstrip("/")) or "/", port) if base != "/" else None
+        else:
+            base = os.path.abspath(self._path(path or self.workdir))
+            if not os.path.isdir(base):
+                raise ValueError(f"{base} is not a folder")
+            ents = []
+            with os.scandir(base) as it:
+                for e in it:
+                    if e.name.startswith("."):
+                        continue
+                    try:
+                        st = e.stat()
+                        ents.append({"name": e.name, "dir": e.is_dir(), "size": st.st_size, "mtime": int(st.st_mtime)})
+                    except OSError:
+                        pass
+            ents.sort(key=lambda e: e["name"])
+            here = base
+            parent = os.path.dirname(base) if base != "/" else None
+        sep = "" if here.endswith("/") else "/"
+        for e in ents:
+            e["path"] = here + sep + e["name"]
+            e["kind"] = _file_kind(e["name"], e["dir"])
+        return {"path": here, "parent": parent, "remote": bool(rem), "entries": ents}
+
+    @command("Named remote file systems (SSH), as set with remote_add.", view_only=True)
+    def remotes_list(self):
+        return [{"name": n, **r} for n, r in sorted(self.remotes.named.items())]
+
+    @command("Add a remote file system over SSH under a short name, after checking that it can be reached. host is an "
+             "alias from ~/.ssh/config or user@host; logins must work without typing (keys, agent, Kerberos, or a "
+             "shared connection opened once from a terminal). Its files are then name:path, e.g. merlin:run1/refined.mtz.",
+             {"name": ("string", "short name, e.g. 'merlin'"), "host": ("string", "ssh host or alias"),
+              "path": ("string", "start folder on the remote machine (default ~)"),
+              "port": ("integer", "ssh port (default from ~/.ssh/config)")}, view_only=True)
+    def remote_add(self, name, host, path="~", port=None):
+        r = self.remotes.add(name, host, path, port)
+        self.say(f"remote {name}: {remote_spec(r['host'], r['path'], r.get('port'))}")
+        return r
+
+    @command("Forget a named remote file system (files already fetched stay in the cache).",
+             {"name": ("string", "remote name")}, view_only=True)
+    def remote_remove(self, name):
+        self.remotes.remove(name)
+        return self.remotes_list()
 
     # ================================================================= view
     @command("Centre the view on a residue and frame it: centred on the side chain (whole residue for waters/ions), zoomed so the "
@@ -1427,8 +1603,8 @@ class Session:
     def tour_save(self, path, title=None):
         if title:
             self.tour["title"] = title
-        files = {"models": [{"path": m.path, "name": m.name} for m in self.molecules.values() if m.path],
-                 "maps": [{"path": getattr(x, "path", None), "name": x.name, "f": x.f, "phi": x.phi, "kind": x.kind,
+        files = {"models": [{"path": self._origin(m.path), "name": m.name} for m in self.molecules.values() if m.path],
+                 "maps": [{"path": self._origin(x.path), "name": x.name, "f": x.f, "phi": x.phi, "kind": x.kind,
                            "d_min": x.d_min} for x in self.maps.values() if getattr(x, "path", None)]}
         p = self._path(path)
         with open(p, "w") as fh:
@@ -1439,16 +1615,16 @@ class Session:
              {"path": ("string", "tour .json"), "load_files": ("boolean", "load missing models/maps (default true)")},
              view_only=True)
     def tour_load(self, path, load_files=True):
-        with open(self._path(path)) as fh:
+        with open(self._input(path)) as fh:
             t = json.load(fh)
         if load_files:
             names = {m.name for m in self.molecules.values()}
             for f in t.get("files", {}).get("models", []):
-                if f["name"] not in names and f.get("path") and os.path.exists(f["path"]):
+                if f["name"] not in names and f.get("path") and self._can_open(f["path"]):
                     self.load_model(f["path"])
             mnames = {x.name for x in self.maps.values()}
             for f in t.get("files", {}).get("maps", []):
-                if f["name"] in mnames or not f.get("path") or not os.path.exists(f["path"]):
+                if f["name"] in mnames or not f.get("path") or not self._can_open(f["path"]):
                     continue
                 if f.get("f"):
                     self.load_mtz(f["path"], columns=[f"{f['f']},{f['phi']},{f['kind']},{f['name']}"], d_min=f.get("d_min"))
@@ -1850,7 +2026,7 @@ class Session:
     def add_ligand(self, cif, comp_id=None, x=None, y=None, z=None, mol=None):
         self._require_no_rsr()
         m = self.mol(mol)
-        p = self._path(cif)
+        p = self._input(cif)
         m.checkpoint()
         r = edit.add_ligand(m, p, self._pos(x, y, z), comp_id)
         if p not in self.cif_paths:

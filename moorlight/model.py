@@ -146,6 +146,7 @@ class Molecule:
             structure = gemmi.read_structure(path)
         self.id = next(self._ids)      # only after a successful read
         self.path = path
+        self.origin = None         # remote path (host:/path) the file was fetched from over SSH, None if local
         structure.setup_entities()
         fix_connections(structure)
         self.st = structure
@@ -228,7 +229,7 @@ class Molecule:
 
     def to_json(self):
         return {
-            "id": self.id, "name": self.name, "path": self.path, "visible": self.visible,
+            "id": self.id, "name": self.name, "path": self.path, "origin": self.origin, "visible": self.visible,
             "xyz": np.round(self.xyz, 3).ravel().tolist(),
             "element": self.elements,
             "atoms": [list(i[:6]) + [round(i[6], 2), round(i[7], 1), i[8]] for i in self.info],
