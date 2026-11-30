@@ -30,7 +30,7 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   outside is set to the limit and the status line says so. It works for MTZ and CCP4 maps, survives `reload` and
   *Update phases*, and is saved in session manifests (`b_blur`).
 
-  Maps are drawn as Coot-style chicken wire within a 10 Å radius of the centre. The scroll wheel changes the level of the map marked ●.
+  Maps are drawn as Coot-style chicken wire within a 10 Å radius of the centre. The scroll wheel (trackpad: two-finger scroll; keys + / −) changes the level of the only map shown, or with several shown, of the map marked ●.
   Each map has a level slider (log scale up to the map's strongest value, as in shared pages), the level in σ and on the
   map's own scale. A map whose column labels do not say what it is (e.g. `FDDCAT`) is classified from its values when it
   is first computed: difference maps have noise below −2.5 σ, density maps almost none.

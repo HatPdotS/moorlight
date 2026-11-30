@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- The scroll wheel, trackpad scroll and + / − set the level of the only map shown; with several maps shown, of the
+  map marked ● (as before).
 - **Delete one thing after another:** the Delete tool stays on after a deletion, like Fix atoms and Distance, until Esc
   or Delete again; Shift-click deletes an atom, Alt-click a side chain, Undo restores.
 - **Ribbon and quick access:** the toolbar's 27 buttons become an Office-style ribbon: tabs *File*, *Build*, *Refine*

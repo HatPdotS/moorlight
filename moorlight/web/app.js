@@ -910,8 +910,8 @@ try {
 } catch { /* storage blocked */ }
 INPUT.kind = INPUT.forced || (matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
 const INPUT_HINT = {
-  mouse: "Mouse controls: left drag rotates, middle or Ctrl/⌘ drag pans, right drag zooms, the wheel sets the ● map level",
-  trackpad: "Trackpad controls: drag rotates, two-finger click-drag or ⌘ drag pans, pinch zooms, two-finger scroll sets the ● map level",
+  mouse: "Mouse controls: left drag rotates, middle or Ctrl/⌘ drag pans, right drag zooms, the wheel sets the level of the only map shown, or of the ● map",
+  trackpad: "Trackpad controls: drag rotates, two-finger click-drag or ⌘ drag pans, pinch zooms, two-finger scroll sets the level of the only map shown, or of the ● map",
   touch: "Touch controls: one finger rotates, two fingers pinch to zoom and move to pan, tap labels, double-tap centres",
 };
 function setInput(kind, why) {
@@ -1084,7 +1084,7 @@ el.addEventListener("wheel", (e) => {
     pushView();
     return;
   }
-  const m = S.maps.get(S.scrollMap);
+  const m = levelMap();
   if (!m) return;
   if (INPUT.kind === "mouse") {          // one notch = 0.1 σ (Shift: 0.5 σ), as in Coot
     changeLevel(m, (e.shiftKey ? 0.5 : 0.1) * (e.deltaY > 0 ? -1 : 1));
@@ -1098,6 +1098,11 @@ el.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 function changeLevel(m, step) { setLevel(m, m.info.level_sigma + step); }
+// The map the scroll wheel, trackpad scroll and the + / - keys set: the only map shown when exactly one is, else the ● map.
+function levelMap() {
+  const shown = [...S.maps.values()].filter((m) => m.info.visible);
+  return shown.length === 1 ? shown[0] : S.maps.get(S.scrollMap);
+}
 
 function centerOnAtom(p) {
   const x = p.mol === S.rsr?.mol && S.rsr.set.has(p.idx) ? S.rsr.full : S.mols.get(p.mol).xyz;
@@ -1731,8 +1736,8 @@ window.addEventListener("keydown", async (e) => {
       else { closePopup(); $("#help").classList.add("hidden"); }
     }
     else if ((k === "g" || k === "G") && !e.metaKey) { e.preventDefault(); $("#goto").focus(); $("#goto").select(); }
-    else if (k === "+" || k === "=") { const m = S.maps.get(S.scrollMap); m && changeLevel(m, 0.1); }
-    else if (k === "-" || k === "_") { const m = S.maps.get(S.scrollMap); m && changeLevel(m, -0.1); }
+    else if (k === "+" || k === "=") { const m = levelMap(); m && changeLevel(m, 0.1); }
+    else if (k === "-" || k === "_") { const m = levelMap(); m && changeLevel(m, -0.1); }
     else if (k === "n" || k === "N") { S.zoom = Math.max(4, S.zoom * 0.9); redraw(); }
     else if (k === "m" || k === "M") { S.zoom = Math.min(400, S.zoom * 1.1); redraw(); }
     else if (k === "d" || k === "D") { S.slab = Math.max(1, S.slab * 0.85); redraw(); pushView(); }
@@ -1812,7 +1817,7 @@ function renderMapList() {
     const div = document.createElement("div");
     div.className = "item";
     const color = i.kind === "diff" ? "linear-gradient(90deg,#00d000 50%,#e00000 50%)" : i.color;
-    div.innerHTML = `<input type="radio" name="scroll" title="scroll wheel changes this map" ${S.scrollMap === id ? "checked" : ""}>` +
+    div.innerHTML = `<input type="radio" name="scroll" title="with several maps shown, the scroll wheel changes this one" ${S.scrollMap === id ? "checked" : ""}>` +
       `<input type="checkbox" ${i.visible ? "checked" : ""}>` +
       `<span class="swatch" style="background:${color}"></span>` +
       `<span class="name"></span>` +
