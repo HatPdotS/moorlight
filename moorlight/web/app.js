@@ -941,6 +941,11 @@ const setZoom = (z) => { S.zoom = Math.min(400, Math.max(4, z)); redraw(); };
 
 const pointers = new Map();    // pointers down on the view (several only with touch)
 let drag = null, lastTap = null;
+// Two fingers that click-drag the view on a trackpad also send scroll events, and macOS keeps sending them for about a
+// second after the fingers lift (momentum). Those must not change the map level: scroll events during a drag, and a
+// stream of them starting within WHEEL_AFTER_DRAG_MS after it, are ignored until the stream pauses for WHEEL_GAP_MS.
+const WHEEL_AFTER_DRAG_MS = 400, WHEEL_GAP_MS = 150;
+let wheelQuietUntil = 0;
 el.addEventListener("contextmenu", (e) => e.preventDefault());
 el.addEventListener("pointerdown", (e) => {
   e.preventDefault();
@@ -1020,6 +1025,7 @@ function endPointer(e) {
   if (pointers.size || !drag) return;
   const d = drag;
   drag = null;
+  if (d.moved || d.multi) wheelQuietUntil = performance.now() + WHEEL_AFTER_DRAG_MS;
   if (d.pull) { send({ type: "pull", atom: d.pull.idx, xyz: null }); return; }
   if (d.moved || d.multi) { scheduleContour(); pushView(); return; }
   if (e.type === "pointercancel") return;
@@ -1046,6 +1052,11 @@ el.addEventListener("dblclick", (e) => {
 let wheelLevel = null;         // unrounded level while scrolling on a trackpad, so small steps add up
 el.addEventListener("wheel", (e) => {
   e.preventDefault();
+  const now = performance.now();
+  if (!e.ctrlKey && (drag || now < wheelQuietUntil)) {   // the dragging fingers, or their momentum: not a level change
+    wheelQuietUntil = Math.max(wheelQuietUntil, now + WHEEL_GAP_MS);
+    return;
+  }
   const k = wheelKind(e);
   if (k) detected(k, k === "trackpad" ? "two-finger scroll" : "mouse wheel");
   if (e.ctrlKey) {             // pinch on a trackpad; Ctrl+wheel with a mouse
