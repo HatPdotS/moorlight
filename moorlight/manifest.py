@@ -29,7 +29,10 @@ Fields (all optional except a path per entry):
 - ``refinement``: ``space`` (reciprocal / real), ``data`` (MTZ with observed data for reciprocal space) and
   ``columns`` (e.g. ``Fo_dark,SIGFo_dark``; needed when that MTZ holds several data sets). Without ``data``, an MTZ of
   the maps with exactly one observed data set is used; files with several (dark and light) are never guessed.
-- ``tour``: ``title`` and ``stops`` as written by Moorlight's tours.
+- ``tour``: ``title``, ``stops`` and ``start`` (the stop it opens on; without it, the manifest opens on ``view``).
+  A stop is ``{"name", "text", "view"}``; ``view`` holds ``center``/``zoom``/``orient``/``slab`` and optionally
+  ``maps`` / ``molecules`` lists of ``{"name", "visible", "level_sigma", ...}`` (with a ``maps`` list, maps not in it are
+  hidden at that stop). ``tour_save`` writes exactly this format; older Moorlight tour files open too.
 
 Writing one from Python (this module needs nothing but the standard library, Python >= 3.6)::
 
@@ -112,8 +115,8 @@ def normalise(obj):
             if x.get("f"):
                 e.update(f=x["f"], phi=x["phi"])
             maps.append(e)
-        return {"title": obj.get("title", ""), "models": list(f.get("models", [])), "maps": maps,
-                "tour": {"title": obj.get("title", ""), "stops": obj.get("stops", [])}}
+        return {"title": obj.get("title", ""), "models": list(f.get("models", [])), "maps": maps, "legacy_tour": True,
+                "tour": {"title": obj.get("title", ""), "stops": obj.get("stops", []), "start": 0}}
     if obj.get("moorlight_session", FORMAT) > FORMAT:
         raise ValueError(f"manifest format {obj['moorlight_session']} is newer than this Moorlight reads ({FORMAT})")
     return obj
@@ -150,6 +153,21 @@ class Manifest:
     def view(self, center=None, zoom=None, orient=None, slab=None):
         self.data["view"] = _clean(center=list(center) if center is not None else None, zoom=zoom, orient=orient,
                                    slab=slab)
+        return self
+
+    def stop(self, name, text="", center=None, zoom=None, orient=None, slab=None, maps=None, models=None):
+        """A tour stop. maps / models: names (as given to map() / model()) to show there, the others of this manifest
+        are hidden; None leaves them as they are."""
+        view = _clean(center=list(center) if center is not None else None, zoom=zoom, orient=orient, slab=slab)
+        for key, names, entries in (("maps", maps, self.data["maps"]), ("molecules", models, self.data["models"])):
+            if names is not None:                       # every entry of this manifest, shown or not
+                known = [e.get("name") for e in entries if e.get("name")]
+                missing = [n for n in names if n not in known]
+                if missing:
+                    raise ValueError(f"stop {name!r}: no {key} named {missing} in this manifest (add them first)")
+                view[key] = [{"name": n, "visible": n in names} for n in known]
+        tour = self.data.setdefault("tour", {"title": self.data.get("title", ""), "stops": [], "start": 0})
+        tour["stops"].append({"name": name, "text": text, "view": view})
         return self
 
     def refinement(self, space=None, data=None, columns=None):

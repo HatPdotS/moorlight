@@ -898,23 +898,24 @@ class Session:
         return p
 
     # ============================================================== files
-    @command("Open a session manifest (JSON, e.g. written by a script on a cluster): models, maps with their columns, "
-             "names, levels and visibility, restraint dictionaries, the view and tour stops. Relative paths in it are "
-             "relative to the manifest, so a manifest on a remote machine (host:/path) opens its files there over SSH. "
-             "Moorlight tour files open too. Files that cannot be opened are reported, the rest still load.",
-             {"path": ("string", "manifest (.moorlight.json), local or host:/path"),
-              "replace": ("boolean", "close the open models and maps first (default false: add to them)")})
-    def load_session(self, path, replace=False):
+    @command("Open a session manifest (JSON, e.g. written by a script on a cluster, or a tour saved with tour_save): "
+             "models, maps with their columns, names, levels and visibility, restraint dictionaries, the view and tour "
+             "stops. Relative paths in it are relative to the manifest, so a manifest on a remote machine (host:/path) "
+             "opens its files there over SSH. Models and maps already open (same name and file) are not loaded again. "
+             "A tour opens at its start stop. Files that cannot be opened are reported, the rest still load.",
+             {"path": ("string", "manifest (.moorlight.json) or tour, local or host:/path"),
+              "replace": ("boolean", "close the open models and maps first (default false: add to them)"),
+              "load_files": ("boolean", "open the models and maps it lists (default true; false: only the tour and view)")})
+    def load_session(self, path, replace=False, load_files=True):
         from . import manifest as MF
         self._require_no_rsr()
         local = self._input(path)
         with open(local) as fh:
             obj = json.load(fh)
         if not MF.is_manifest(obj):
-            raise ValueError(f"{path} is not a Moorlight session manifest")
-        if "files" in obj and "stops" in obj and "models" not in obj:
-            return self.tour_load(path)
+            raise ValueError(f"{path} is not a Moorlight session manifest or tour")
         man = MF.normalise(obj)
+        legacy = bool(man.get("legacy_tour"))        # old tour files: what is open is matched by name only
         where = self.remotes.origin(local) or os.path.abspath(local)
         base = MF.split_base(where)
         R = lambda p: MF.resolve(p, base)
@@ -923,68 +924,92 @@ class Session:
                 self.close_molecule(mid)
             for xid in list(self.maps):
                 self.close_map(xid)
-        done, errors = {"models": [], "maps": []}, []
-        for d in man.get("dictionaries", []):
-            try:
-                self.add_dictionary(R(d))
-            except Exception as e:
-                errors.append(f"dictionary {d}: {e}")
-        for e in man.get("models", []):
-            try:
-                mid = self.load_model(R(e["path"]), name=e.get("name"))["mol"]
-                kw = {k: e[k] for k in ("visible", "color", "style") if k in e}
-                if kw:
-                    self.set_molecule(mid, **kw)
-                if e.get("active"):
-                    self.set_active_molecule(mid)
-                done["models"].append(mid)
-            except Exception as ex:
-                errors.append(f"model {e.get('path')}: {type(ex).__name__}: {ex}")
-        maps = man.get("maps", [])
-        any_shown = any("visible" in e for e in maps)
-        for i, e in enumerate(maps):
-            try:
-                p = R(e["path"])
-                kind = e.get("kind")
-                if p.lower().rstrip("/").endswith(".mtz"):
-                    if e.get("f"):
-                        kind = kind or guess_kind(split_weight(e["f"])[0])
-                        infos = self.load_mtz(p, columns=[f"{e['f']},{e['phi']},{kind}"], d_min=e.get("d_min"))
+        done, kept, errors = {"models": [], "maps": []}, {"models": [], "maps": []}, []
+        if load_files:
+            for d in man.get("dictionaries", []):
+                try:
+                    self.add_dictionary(R(d))
+                except Exception as e:
+                    errors.append(f"dictionary {d}: {e}")
+            for e in man.get("models", []):
+                try:
+                    p, name = R(e["path"]), e.get("name")
+                    same = next((m for m in self.molecules.values() if name and m.name == name
+                                 and (legacy or self._origin(m.path) == p)), None)
+                    if same is not None:
+                        mid = same.id
+                        kept["models"].append(mid)
                     else:
-                        infos = self.load_mtz(p, label=e.get("name"), d_min=e.get("d_min"))
-                else:
-                    infos = [self.load_map(p, difference=None if kind is None else kind == "diff", label=e.get("name"))]
-                for info in infos:
-                    x = self.maps[info["id"]]
-                    if e.get("name") and len(infos) == 1:
-                        x.name = str(e["name"])
-                    shown = e.get("visible", False) if any_shown else i == 0
-                    self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"), level_abs=e.get("level_abs"),
-                                 radius=e.get("radius"), color=e.get("color"),
-                                 refinement_map=bool(e.get("refinement_map")) or None)
-                    done["maps"].append(x.id)
+                        mid = self.load_model(p, name=name)["mol"]
+                        done["models"].append(mid)
+                    kw = {k: e[k] for k in ("visible", "color", "style") if k in e}
+                    if kw:
+                        self.set_molecule(mid, **kw)
+                    if e.get("active"):
+                        self.set_active_molecule(mid)
+                except Exception as ex:
+                    errors.append(f"model {e.get('path')}: {type(ex).__name__}: {ex}")
+            maps = man.get("maps", [])
+            any_shown = any("visible" in e for e in maps)
+            for i, e in enumerate(maps):
+                try:
+                    p, name, kind = R(e["path"]), e.get("name"), e.get("kind")
+                    same = next((x for x in self.maps.values() if name and x.name == name
+                                 and (legacy or (self._origin(getattr(x, "path", None)) == p
+                                                 and (x.f or None) == (e.get("f") or None)))), None)
+                    if same is not None:
+                        infos = [same.info()]
+                        kept["maps"].append(same.id)
+                    elif p.lower().rstrip("/").endswith(".mtz"):
+                        if e.get("f"):
+                            kind = kind or guess_kind(split_weight(e["f"])[0])
+                            infos = self.load_mtz(p, columns=[f"{e['f']},{e['phi']},{kind}"], d_min=e.get("d_min"))
+                        else:
+                            infos = self.load_mtz(p, label=name, d_min=e.get("d_min"))
+                    else:
+                        infos = [self.load_map(p, difference=None if kind is None else kind == "diff", label=name)]
+                    for info in infos:
+                        x = self.maps[info["id"]]
+                        if name and len(infos) == 1:
+                            x.name = str(name)
+                        shown = e.get("visible", False) if any_shown else i == 0
+                        self.set_map(x.id, visible=bool(shown), level_sigma=e.get("level_sigma"),
+                                     level_abs=e.get("level_abs"), radius=e.get("radius"), color=e.get("color"),
+                                     refinement_map=bool(e.get("refinement_map")) or None)
+                        if same is None:
+                            done["maps"].append(x.id)
+                except Exception as ex:
+                    errors.append(f"map {e.get('path')}: {type(ex).__name__}: {ex}")
+            ref = man.get("refinement") or {}
+            try:
+                if ref.get("data"):
+                    self.set_refinement_options(data=R(ref["data"]), columns=ref.get("columns"))
+                if ref.get("space"):
+                    self.set_refinement_options(space=ref["space"])
             except Exception as ex:
-                errors.append(f"map {e.get('path')}: {type(ex).__name__}: {ex}")
-        ref = man.get("refinement") or {}
-        try:
-            if ref.get("data"):
-                self.set_refinement_options(data=R(ref["data"]), columns=ref.get("columns"))
-            if ref.get("space"):
-                self.set_refinement_options(space=ref["space"])
-        except Exception as ex:
-            errors.append(f"refinement: {ex}")
-        tour = man.get("tour") or {}
-        if tour.get("stops"):
-            self.tour = {"title": tour.get("title", man.get("title", "")), "stops": tour["stops"]}
-            self.tour_index = -1
-            self.push_tour()
-        self._apply_view(man.get("view") or {})
-        self.push_maps()
+                errors.append(f"refinement: {ex}")
         title = man.get("title") or os.path.basename(where)
         self.session_title = man.get("title") or self.session_title
-        self.say(f"session {title}: {len(done['models'])} models, {len(done['maps'])} maps"
+        out = {"title": title, "models": done["models"], "maps": done["maps"], "already_open": kept, "errors": errors}
+        tour = man.get("tour") or {}
+        self.push_maps()
+        if tour.get("stops"):
+            self.tour = {"title": tour.get("title") or man.get("title", ""), "stops": tour["stops"]}
+            self.tour_index = -1
+            start = tour.get("start")
+            if start is not None and 0 <= int(start) < len(tour["stops"]):
+                out["tour"] = self.tour_goto(int(start))
+            else:
+                self._apply_view(man.get("view") or {})
+                self.push_tour()
+                out["tour"] = {"stops": len(tour["stops"])}
+        else:
+            self._apply_view(man.get("view") or {})
+        self.say(f"session {title}: {len(done['models'])} models, {len(done['maps'])} maps opened"
+                 + (f", {len(kept['models']) + len(kept['maps'])} already open" if kept["models"] or kept["maps"] else "")
+                 + (f", tour of {len(tour['stops'])} stops" if tour.get("stops") else "")
                  + (f"; {len(errors)} not opened: " + "; ".join(errors) if errors else ""))
-        return {"title": title, "models": done["models"], "maps": done["maps"], "errors": errors}
+        return out
 
     def _apply_view(self, v):
         msg = {"type": "view_cmd"}
@@ -997,10 +1022,14 @@ class Session:
 
     @command("Save the open models and maps, their names, levels, colours and visibility, the view and the tour as a "
              "session manifest. Paths of files below the manifest's folder are written relative (manifest and files "
-             "can move together); a manifest saved to host:/path is written there over SSH.",
+             "can move together); a manifest saved to host:/path is written there over SSH. It opens on the saved "
+             "view (tour_save writes the same file, opening on the first stop).",
              {"path": ("string", "manifest to write (.moorlight.json), local or host:/path"),
               "title": ("string", "title (default: the tour title)")}, view_only=True)
     def save_session(self, path, title=None):
+        return self._write_session(path, title)
+
+    def _write_session(self, path, title=None, tour_start=None):
         from . import manifest as MF
         if not path.endswith(".json"):
             path += MF.SUFFIX
@@ -1012,7 +1041,7 @@ class Session:
             where = os.path.abspath(self._path(path))
         base = MF.split_base(where)
         rel = lambda p: MF.relativise(self._origin(p), base)
-        v = self._fresh_view() if hasattr(self, "_fresh_view") else self.view
+        v = self._fresh_view()
         out = {"moorlight_session": MF.FORMAT, "title": title or self.session_title or self.tour.get("title") or "",
                "models": [], "maps": []}
         for m in self.molecules.values():
@@ -1050,6 +1079,8 @@ class Session:
                 out["refinement"]["columns"] = self.data_file_columns
         if self.tour["stops"]:
             out["tour"] = {"title": self.tour["title"], "stops": self.tour["stops"]}
+            if tour_start is not None:
+                out["tour"]["start"] = int(tour_start)
         text = json.dumps(out, indent=1)
         if remote:
             import tempfile
@@ -1065,8 +1096,9 @@ class Session:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w") as fh:
                 fh.write(text)
-        self.say(f"session saved: {p} ({len(out['models'])} models, {len(out['maps'])} maps)")
-        return {"path": p, "models": len(out["models"]), "maps": len(out["maps"])}
+        what = f"tour of {len(self.tour['stops'])} stops" if tour_start is not None else "session"
+        self.say(f"{what} saved: {p} ({len(out['models'])} models, {len(out['maps'])} maps)")
+        return {"path": p, "models": len(out["models"]), "maps": len(out["maps"]), "stops": len(self.tour["stops"])}
 
     @command("Open a file or folder by its type: a TorchRef / refinement folder, a model (PDB/mmCIF), an MTZ, a CCP4/MRC "
              "map, a restraint CIF or a tour JSON. Paths may be local or remote (host:/path or a named remote, "
@@ -1584,9 +1616,10 @@ class Session:
                 named.add(x.id)
                 x.visible, x.level_sigma = d.get("visible", x.visible), d.get("level_sigma", x.level_sigma)
                 x.radius, x.color = d.get("radius", x.radius), d.get("color") or x.color
-        for x in self.maps.values():          # maps not in the snapshot are hidden
-            if x.id not in named:
-                x.visible = False
+        if "maps" in snap:                    # maps not in the snapshot are hidden (a stop without a maps list
+            for x in self.maps.values():      # leaves the maps as they are)
+                if x.id not in named:
+                    x.visible = False
         self.push_maps()
         act = snap.get("active_mol")
         if isinstance(act, dict) and self._match(self.molecules, act) is not None:
@@ -1794,46 +1827,30 @@ class Session:
         self.push_tour()
         return {"index": i, "of": len(stops), "name": stops[i].get("name"), "text": stops[i].get("text")}
 
-    @command("Save the tour as JSON (stops with views and texts, plus the files needed to show them).",
-             {"path": ("string", "output .json path"), "title": ("string", "tour title")}, view_only=True)
+    @command("Save the tour: a session manifest (as save_session) with the stops, their views and texts, and the models "
+             "and maps they show, opening on the first stop. Local or host:/path; the user and co-reviewers step through "
+             "it with ◀ ▶, no agent needed.",
+             {"path": ("string", "output .json path (.moorlight.json added if it has no .json)"),
+              "title": ("string", "tour title")}, view_only=True)
     def tour_save(self, path, title=None):
+        if not self.tour["stops"]:
+            raise ValueError("the tour has no stops (tour_add)")
         if title:
             self.tour["title"] = title
-        files = {"models": [{"path": self._origin(m.path), "name": m.name} for m in self.molecules.values() if m.path],
-                 "maps": [{"path": self._origin(x.path), "name": x.name, "f": x.f, "phi": x.phi, "kind": x.kind,
-                           "d_min": x.d_min} for x in self.maps.values() if getattr(x, "path", None)]}
-        p = self._path(path)
-        with open(p, "w") as fh:
-            json.dump({**self.tour, "files": files}, fh, indent=1)
-        return p
+        return self._write_session(path, title=self.tour["title"] or None, tour_start=0)
 
-    @command("Load a tour JSON and go to its first stop. Missing models and maps listed in the file are loaded first.",
-             {"path": ("string", "tour .json"), "load_files": ("boolean", "load missing models/maps (default true)")},
+    @command("Open a tour (a session manifest with stops, or an older tour file) and go to its first stop. Models and "
+             "maps it needs that are not open yet are opened first.",
+             {"path": ("string", "tour .json, local or host:/path"),
+              "load_files": ("boolean", "open the models/maps it lists that are missing (default true)")},
              view_only=True)
     def tour_load(self, path, load_files=True):
-        with open(self._input(path)) as fh:
-            t = json.load(fh)
-        if load_files:
-            names = {m.name for m in self.molecules.values()}
-            for f in t.get("files", {}).get("models", []):
-                if f["name"] not in names and f.get("path") and self._can_open(f["path"]):
-                    self.load_model(f["path"])
-            mnames = {x.name for x in self.maps.values()}
-            for f in t.get("files", {}).get("maps", []):
-                if f["name"] in mnames or not f.get("path") or not self._can_open(f["path"]):
-                    continue
-                if f.get("f"):
-                    self.load_mtz(f["path"], columns=[f"{f['f']},{f['phi']},{f['kind']},{f['name']}"], d_min=f.get("d_min"))
-                    if f.get("d_min"):   # load_mtz appended the d_min to the name; keep the saved one
-                        list(self.maps.values())[-1].name = f["name"]
-                else:
-                    self.load_map(f["path"], difference=f.get("kind") == "diff", label=f["name"])
-        self.tour = {"title": t.get("title", ""), "stops": t.get("stops", [])}
-        self.tour_index = -1
-        if self.tour["stops"]:
-            return self.tour_goto(0)
-        self.push_tour()
-        return {"stops": 0}
+        r = self.load_session(path, load_files=load_files)
+        if not self.tour["stops"]:
+            raise ValueError(f"{path} has no tour stops")
+        if self.tour_index < 0:
+            r["tour"] = self.tour_goto(0)
+        return r
 
     @command("Remove all tour stops.", view_only=True)
     def tour_clear(self):

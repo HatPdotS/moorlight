@@ -81,8 +81,9 @@ What the commands cover:
   `accept_refinement` / `reject_refinement`,
   `fix_atoms`, `add_altconf`, `rotamers` / `set_rotamer`, `mutate`, `flip_peptide`, `add_water`, `add_ion`, `find_waters`,
   `add_ligand`, `add_residue`, `renumber`, `delete`, `set_occupancy`, `set_bfactor`, `undo` / `redo`, `save_model`.
-- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour can be stepped
-  through with ◀ ▶ in the viewer without an agent.
+- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour is a
+  session manifest opening on its first stop (also `load_session`, also host:/path); it can be stepped through with ◀ ▶ in
+  the viewer without an agent.
 
 ## Working with the user
 

@@ -15,6 +15,9 @@
   relative paths follow it, so a manifest written on a cluster opens locally or over SSH. `moorlight.manifest.Manifest`
   writes one with the standard library only. Also `load_model name=`, `rename_molecule`, `set_map level_abs=`, and
   `set_refinement_options data= columns=` for the observed data.
+- **Tours are session manifests:** `tour_save` writes a manifest with the stops (opening on the first one; local or
+  over SSH), `tour_load` and `load_session` are one path, older tour files still open, and models or maps already open
+  are not loaded again. Scripts add stops with `Manifest.stop()`; a stop without a maps list leaves the maps as they are.
 - Reciprocal-space refinement passes its columns to TorchRef explicitly, and never picks an MTZ with several observed
   data sets (e.g. dark and light) without being told which.
 - Reciprocal-space refinement runs on the GPU when there is one (CUDA, then Metal; `--device`), about 2x faster than
