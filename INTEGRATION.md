@@ -1,0 +1,135 @@
+# Moorlight fork: features and integration
+
+Working notes for the HatPdotS fork of Tobias Weinert's Moorlight (`MotivatedScientist/moorlight`). Features are
+prototyped in parallel by several Claude sessions; one integration session merges them into `dev` and keeps them
+consistent. This file lives on `dev` and is updated with every merge. It is not part of upstream PRs.
+
+## Branches
+
+| branch | what it is | who writes it |
+|---|---|---|
+| `main` | Tobias's upstream, tracks `origin/main` | nobody (only fast-forwarded) |
+| `dev` | integration branch: upstream `main` plus every accepted feature; what we run | integration session only |
+| `exp/<feature>` | one prototype per branch, cut from `dev` | one prototyping session, in its own worktree |
+| `torchref-0.8`, `remote-ssh`, … | upstream PR branches, cut from `main`, only what the PR needs | the session that owns the PR |
+| `wip/snapshot-*` | safety snapshots taken by the integrator | integration session; delete once split |
+
+Rules:
+1. One session per branch, one branch per worktree. Two sessions never edit the same folder.
+2. Prototypes start from the current `dev` and are rebased or merged from `dev` before integration.
+3. Only the integration session commits to `dev`. A feature lands as one merge commit `Integrate <feature>` after the
+   checklist below passes.
+4. Pushes go to the fork (`fork` remote), never to `origin` (no push access there anyway).
+5. Upstream PRs are cut fresh from `main` with only the feature's commits; `INTEGRATION.md` never goes upstream.
+
+## Features
+
+| # | feature | branch / location | status | upstream |
+|---|---|---|---|---|
+| 1 | TorchRef 0.8 compatibility (`verbose`, C-beta dihedrals as own term) | `torchref-0.8` (7b869bd) | in `dev` | PR #5 open |
+| 2 | SSH remote data (Open… browser, `host:/path`, cache, save back, API hardening) | `remote-ssh` (7989b0e) | in `dev` | PR #6 open |
+| 3 | Reciprocal-space zone refinement (TorchRef full loss, only zone xyz optimised), Update phases | `exp/reciprocal-refine` (2c7bda1) | in `dev` | – |
+| 4 | Reciprocal / Real space switch in the toolbar (`space=`) | `exp/space-switch` (db6e4c4) | in `dev` | – |
+| 5 | Reciprocal engine on the GPU (Metal/CUDA, `--device`) and lean Adam while dragging | `exp/gpu-device` (6c2b4f4) | in `dev` | – |
+| 6 | Session manifests (`*.moorlight.json`: `load_session`, `save_session`, `rename_molecule`, `set_map level_abs`, `load_model name=`), pinned observed data (`set_refinement_options data= columns=`), tours as manifests (`tour_save` / `tour_load`) | `exp/session-manifest` (15cac32, f7bf740; rebuilt with neutral examples) | in `dev` (d00dc44) | – |
+| 7 | Model checkbox stays in step with visibility after a reload | `fix-molecule-checkbox` (61131fe, from `main`), worktree `.claude/worktrees/fix-molecule-checkbox` | in `dev` | PR #7 open |
+| 8 | Mouse / trackpad / touch controls: pointer events, input type detected or chosen (Auto / Mouse / Trackpad / Touch in the `?` help), trackpad scroll sets the level, pinch zooms, two-finger pan, touch rotate / pinch / tap / double-tap; atom pulling unchanged; no server or API change | `exp/input-controls` (from the old `dev` 972b695), worktree `.claude/worktrees/input-controls` | in progress, uncommitted (third fork, `local_7d7f243e`); before integration: commit, then merge the current `dev` (overlap: `#help` table in `index.html`, the input section of `app.js`) | – |
+| 9 | Map blur / sharpen: `blur_map map_id= b=` (Fourier coefficients × exp(−B/4d²), never amplified past the data's resolution, kept through `reload` and Update phases); Sharpen / B / Blur / *as read* under each map's level slider | `exp/map-blur` (2ceee15, 19a0851) | in `dev` (d1497a7) | – |
+| 10 | Fix: session manifests keep the `active` model and reuse files already open (matched by local path or origin) | `fix-manifest-active` (f56c9a9, from `dev`) | in `dev` (597e9ef) | – |
+| 11 | Faster contouring: `chicken_wire()` (marching squares on grid planes, vectorised torch, CPU by default, `MOORLIGHT_CONTOUR_DEVICE`) replaces marching cubes + `np.unique` in `XMap.mesh()` (figures keep marching cubes); the viewer fetches all visible maps at once; 10 fine maps 4.3 s → 0.74 s | `exp/fast-contour` (from `dev` d1497a7), worktree `.claude/worktrees/fast-contour`, test viewer 8803 | in progress, uncommitted until the user says go (session `local_7cd57ad5`); also edits `tools/smoke.py` (new "map contours" check), so merging `dev` will touch the same file | – |
+
+Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
+worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
+
+**Running a worktree's own code.** The `.venv` in the main checkout installs Moorlight in editable mode from the main
+checkout, and `.claude/launch.json` there starts that copy. A viewer started that way (or with plain `moorlight`) from a
+worktree runs the main checkout's code, not the worktree's. To run the worktree's code, put it first on the path and
+pick a free port (8799 and 8800 belong to viewers the user is working in; never restart those without asking):
+
+```bash
+PYTHONPATH=$PWD /Users/peter/Desktop/moorlight/.venv/bin/python -m moorlight --no-browser --port 8810 MODEL MTZ
+```
+
+A viewer of `dev` itself runs from `.claude/worktrees/dev-viewer`, a detached checkout (launch entry `moorlight-dev`, port 8802); after a merge it is updated with `git -C .claude/worktrees/dev-viewer checkout --detach dev` and a restart of that viewer.
+
+The `moorlight-blur` entry in the main checkout's `.claude/launch.json` is a working template for the browser pane: `/usr/bin/env PYTHONPATH=<worktree> <venv python> -P -m moorlight --no-browser --port <port> …`.
+
+Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd` and the MCP tools follow; pass
+`--url http://127.0.0.1:<port>/` to `moorlight cmd` to reach a particular one.
+
+## What each feature adds (the surface to keep consistent)
+
+- **SSH (2):** commands `browse`, `open_path`, `remote_add`, `remotes_list`, `remote_remove`; any path may be
+  `host:/path`, `ssh://host/path` or `name:path`; files `~/.moorlight/remotes.json`, cache `~/.moorlight/remote/`.
+  Reading goes through `Session._input`, writing remote through `Remotes.upload`.
+- **Reciprocal refinement (3–5):** `refine … space=`, `set_refinement_options space=`, `update_phases`;
+  `rsr_settings` fields `space`, `space_choice`, `reciprocal_available`, `data`, `data_columns`, `device`; toolbar
+  *Reciprocal* | *Real space* and *Update phases*; banner R/Rfree; map coefficients in `<workdir>/.moorlight/phases/`;
+  `--device` / `MOORLIGHT_DEVICE`.
+- **Session manifests (6):** `load_session`, `save_session`, `rename_molecule`, `set_map level_abs=`,
+  `load_model name=`; Open dialog kind `session`; `moorlight/manifest.py` (standard library only, for cluster scripts).
+
+## Integration checklist (every merge into `dev`)
+
+1. **Commands:** each is a `@command` with a description and typed parameters; names follow `verb_object`
+   (`load_*`, `save_*`, `set_*`); anything that reads a path accepts `host:/path` (use `Session._input`), anything that
+   writes one goes through `Remotes.upload`.
+2. **One source of truth for state:** what the panel shows comes from `state()` / `/api/state` and a broadcast, so
+   the viewer, `moorlight cmd state` and Claude see the same thing.
+3. **Settings stay together:** refinement options only in `set_refinement_options` / `rsr_settings`; a feature that
+   needs a refinement setting (a manifest's `refinement` block, a CLI flag) uses the same names and the same rules.
+4. **Docs in the same merge:** README section, CHANGELOG under *unreleased*, the command list in
+   `claude-plugin/skills/moorlight/SKILL.md` (and the bundled skills if they mention it).
+5. **Nothing private:** no personal paths, hosts or data in code or docs; `.venv/` and `.claude/` stay untracked.
+6. **Checks:** `moorlight cmd --list` works; the headless smoke run passes on the branch and again on `dev` after the
+   merge:
+
+   ```bash
+   PYTHONPATH=$PWD python tools/smoke.py MODEL.pdb DATA.mtz      # local paths or host:/path
+   ```
+
+   It loads the model and MTZ and, depending on which commands the branch has, refines in real and reciprocal space,
+   flips the space switch, updates phases, pulls an atom in a live refinement and rejects it, browses a folder, and
+   saves and reopens a session manifest. The MTZ needs map coefficients and observed data (e.g. a refmac or TorchRef
+   `refined.mtz`). Then the viewer loads with no console errors.
+7. **Ledger:** update the table above and the log below in the merge commit.
+
+## Open questions
+
+- **Tours vs session manifests:** decided, one format (6, commit 4680999): `tour_save` writes a session manifest with
+  `tour.stops`, `tour_load` and `load_session` are one path, old tour files still open.
+- **Remote folders.** Saving to `host:/path` (models, sessions, tours) needs the remote folder to exist: the SSH helper
+  has no `mkdir`. Fine for now; add one if saving into new folders on a cluster becomes common.
+- **Which MTZ is "the data".** Reciprocal space takes the first loaded MTZ with F/SIGF or I/SIGI. Difference-map MTZs
+  from TorchRef also carry `Fo_dark/SIGFo_dark`, so *Reciprocal* lights up against the dark data. Being addressed in
+  6: `set_refinement_options data= columns=` and a manifest's `refinement.data/columns` pin it, and a file with several
+  observed sets (dark and light) is no longer picked without a choice.
+- **Performance on large models.** Every evaluation computes F_calc for the whole model (17k atoms: ~0.12 s on Metal,
+  ~0.25 s on CPU). Caching the frozen atoms' contribution in TorchRef would make zone refinement cost scale with the
+  zone; that is a TorchRef change.
+- **Contouring speed on fine maps.** At 0.9 Å with sampling 3 and a 14 Å radius, every recentre contours a large box per visible map on the CPU (scikit-image). Worth timing before changing anything (session `local_36b05878` offered to).
+- **Scaler targets on the CPU under Metal (5).** With the reciprocal engine on Metal, TorchRef warns that `adp/scaler_U` and `adp/scaler_log_scale` are on the CPU while the loss state is on `mps:0` (seen by the fast-contour session). With ADPs frozen they do not move atoms; to check whether they cost time or should be moved to the device (or dropped from a coordinates-only loss).
+- **Upstream.** Which of 3–6 go to Tobias as PRs, and in what order.
+
+## Log
+
+- 2026-11-30 22:49 — integration session set up: snapshot `wip/snapshot-20261130-2249` (0f226d3) of the shared
+  checkout (features 4–6 mixed, uncommitted); worktree `.claude/worktrees/integration` on `dev`; this ledger.
+- 2026-11-30 — split the snapshot by diff chunk (space switch / GPU / manifest; four mixed chunks split by line;
+  space switch + GPU + manifest rebuild the snapshot byte for byte): `exp/space-switch` (db6e4c4) and
+  `exp/gpu-device` (6c2b4f4), each 9/9 on the smoke run. The main checkout moved to `exp/session-manifest` at
+  `exp/gpu-device` with only its index reset (files untouched), so its uncommitted changes are the manifest work alone.
+- 2026-11-30 — integrated 3, 4 and 5 into `dev` (merges dbace08, c79f1ba, f5bb31a); `tools/smoke.py` added; `dev` 9/9
+  on HEWL (Metal).
+- 2026-11-30 — integrated 7 (fix-molecule-checkbox, PR #7) into `dev`; one-line conflict with the SSH tooltip, both kept.
+- 2026-11-30 — reviewed 6 (exp/session-manifest 1951a15, incl. the observed-data column fix): smoke 10/10; held for neutral examples (README, manifest.py named the unpublished project). Tours vs manifests: the manifest session proposes one format (tour_save writes a manifest with tour.stops; tour_load an alias of load_session); waiting for the user.
+- 2026-11-30 — recorded 8 (input controls, front end only) and how to run a worktree's own viewer: a preview started from a worktree had picked up the main checkout's launch.json and code.
+- 2026-11-30 — reviewed 4680999 (tours are session manifests; user chose one format): smoke 11/11 with a new tour round-trip check, `dev` 10/10 with it; no code uses `tour_save`'s return value, both result-tour skills identical. Still held for the neutral examples.
+- 2026-11-30 — integrated 6 (exp/session-manifest 15cac32 + f7bf740, rebuilt so the project paths never enter history): merge d00dc44, smoke 11/11 on the branch and on `dev`, `dev` viewer loads with no console errors (spare port 8811, `server.json` restored). Removed the `wip/snapshot-*` branch and the check worktree; no branch contains the project names. Recorded 9 (map blur).
+- 2026-11-30 — reviewed 9 (exp/map-blur 2ceee15): merges cleanly onto `dev` 881edfc, smoke 11/11, but a blur is lost through save_session / load_session (B=60 reopens as 0). Held for that follow-up; added the round trip to `tools/smoke.py` (runs when `blur_map` exists).
+- 2026-11-30 — integrated 9 (exp/map-blur 19a0851, with the manifest follow-up: `b_blur` saved and reapplied): merge d1497a7, smoke 12/12 incl. the blur round trip; front end identical to the branch's viewer-checked commit. Tour stops restore display only and do not carry B (fine for now).
+- 2026-11-30 — integrated 10 (fix-manifest-active): `active` on a model entry was lost unless last (reported by the dev-viewer session), and reopening a manifest that names remote-cache files by their local path loaded them again (found while reproducing). New smoke check fails before, passes after; `dev` 13/13.
+- 2026-11-30 — recorded 11 (fast contour, started from `dev` d1497a7). `exp/map-blur` has a one-line README follow-up (f98e892) on top of `dev` (merged below).
+- 2026-11-30 — merged the map-blur README follow-up (f98e892).
+- 2026-11-30 — recorded the fast-contour details (11) and the Metal scaler-target warning (open question on 5).
+- 2026-11-30 — 11 (fast contour): contours the blurred grid the user sees, σ relative to it (HEWL 2mFo-DFc at 1.5 σ: as read 7608 points, B +80 6344, B −20 7147, back to 0 identical). Waiting for the user's go, then commit + merge dev.

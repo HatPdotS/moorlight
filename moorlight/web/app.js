@@ -291,6 +291,7 @@ function setMolecule(data) {
 // display settings owned by the server (set_molecule), so `state` reports what the user sees
 function setDisplayFields(mol, d) {
   mol.group.visible = d.visible !== false;
+  if (mol.data) mol.data.visible = mol.group.visible;   // one truth: the copy from the last full model message goes stale
   mol.color = d.color || null;
   if ("style" in d) mol.style = d.style || "sticks";   // null = the default style (also after a figure look is undone)
   if (d.hydrogens != null) mol.hideH = !d.hydrogens;
@@ -844,7 +845,8 @@ function startRSR(m) {
   const mol = S.mols.get(m.mol);
   S.rsr = { mol: m.mol, idx: m.idx, set: new Set(m.idx), full: Float32Array.from(mol.xyz), xyz: true, obj: null };
   $("#refine-banner").classList.remove("hidden");
-  $("#refine-text").textContent = `Refining ${m.idx.length} atoms${m.altloc ? " (alt " + m.altloc + ")" : ""} – drag atoms to pull`;
+  $("#refine-text").textContent = `Refining ${m.idx.length} atoms${m.altloc ? " (alt " + m.altloc + ")" : ""}` +
+    `${m.space === "reciprocal" ? " in reciprocal space" : " (real-space fit)"} – drag atoms to pull`;
   drawRSR();
 }
 function rsrCoords(m) {
@@ -865,8 +867,9 @@ function drawRSR() {
 }
 function rsrStatus(m) {
   if (!S.rsr) return;
-  $("#refine-text").textContent = `Refining ${S.rsr.idx.length} atoms · bonds ${m.bond_rmsd?.toFixed(3)} Å · ` +
-    `angles ${m.angle_rmsd_deg?.toFixed(1)}°` +
+  $("#refine-text").textContent = `Refining ${S.rsr.idx.length} atoms · ` +
+    (m.r_work != null ? `R ${m.r_work.toFixed(4)} (${m.r_work_start.toFixed(4)}) · Rfree ${m.r_free.toFixed(4)} (${m.r_free_start.toFixed(4)}) · ` : "") +
+    `bonds ${m.bond_rmsd?.toFixed(3)} Å · angles ${m.angle_rmsd_deg?.toFixed(1)}°` +
     (m.mean_density_sigma != null ? ` · density ${m.mean_density_sigma.toFixed(2)}σ` : "") +
     (m.diff_cc != null ? ` · Δ CC ${m.diff_cc.toFixed(2)}` : "");
 }
@@ -1314,7 +1317,7 @@ $("#figure-form").onsubmit = async (e) => {
 // ------------------------------------------------------------- Open dialog: local folders and remote ones over SSH
 const OPEN = { loc: "local", path: null, parent: null, entries: [], shown: [], sel: -1, busy: false, remotes: [], last: {} };
 try { OPEN.last = JSON.parse(localStorage.getItem("moorlight.open") || "{}"); } catch { OPEN.last = {}; }
-const OPENABLE = new Set(["folder", "model", "cif", "mtz", "map", "tour"]);
+const OPENABLE = new Set(["folder", "model", "cif", "mtz", "map", "session"]);
 const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 async function api(name, args = {}) {      // like cmd, but errors stay in the dialog instead of the status line
@@ -1489,6 +1492,17 @@ $("#open-add-ok").onclick = async () => {
 };
 $("#open-add").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("#open-add-ok").click(); });
 $("#btn-accept").onclick = () => cmd("accept_refinement");
+$("#space-recip").onclick = () => cmd("set_refinement_options", { space: "reciprocal" });
+$("#space-real").onclick = () => cmd("set_refinement_options", { space: "real" });
+$("#btn-phases").onclick = async () => {
+  const b = $("#btn-phases");
+  b.disabled = true;
+  status("Updating phases from the model…");
+  try {
+    const r = await cmd("update_phases");
+    status(`Phases updated: R ${r.r_work.toFixed(4)}, Rfree ${r.r_free.toFixed(4)} · ${r.maps.join(", ")}`);
+  } catch (e) { /* cmd shows the error */ } finally { b.disabled = false; }
+};
 $("#btn-reject").onclick = () => cmd("reject_refinement");
 $("#btn-help").onclick = () => $("#help").classList.remove("hidden");
 $("#help").onclick = () => $("#help").classList.add("hidden");
@@ -1502,6 +1516,20 @@ $("#rsr-nonbonded").onchange = (e) => cmd("set_refinement_options", { nonbonded:
 
 function setRsrSettings(st) {
   S.rsrSettings = st;
+  $("#rsr-space").textContent = st.space === "reciprocal"
+    ? `Reciprocal space on ${st.device}: TorchRef ML against ${st.data} (${st.data_columns}); only the zone's coordinates move`
+    : st.target !== "map" ? "Real space: fit to the difference map (the difference target is real space only)"
+    : st.reciprocal_available ? "Real space: fit to the R map (Reciprocal would refine against " + st.data + ")"
+    : "Real space: fit to the R map (no observed data loaded: open an MTZ with F/SIGF for reciprocal space)";
+  const recip = $("#space-recip");
+  recip.disabled = !st.reciprocal_available;
+  recip.title = st.reciprocal_available
+    ? `Refine in reciprocal space: TorchRef's full loss against ${st.data} (${st.data_columns}), only the zone's coordinates move`
+    : st.target !== "map" ? "Reciprocal space needs the map target (the difference target is real space only)"
+    : "Reciprocal space needs observed data: open an MTZ with F/SIGF or I/SIGI";
+  recip.setAttribute("aria-pressed", String(st.space === "reciprocal"));
+  $("#space-real").setAttribute("aria-pressed", String(st.space === "real"));
+  $("#btn-phases").disabled = !st.data;
   $("#rsr-target").value = st.target;
   $("#rsr-weight").value = st.weight;
   $("#rsr-diff-weight").value = st.diff_weight;
@@ -1608,7 +1636,7 @@ function renderMolList() {
     const div = document.createElement("div");
     div.className = "item" + (id === S.activeMol ? " active-mol" : "");
     const sw = `#${carbonColor(id).toString(16).padStart(6, "0")}`;
-    div.innerHTML = `<input type="checkbox" ${d.visible !== false && mol.group.visible ? "checked" : ""}>` +
+    div.innerHTML = `<input type="checkbox" ${mol.group.visible ? "checked" : ""}>` +
       `<span class="swatch" style="background:${sw}"></span><span class="name" title="${d.origin ?? d.path ?? ""}">${id}: ${d.name}</span>` +
       `<span class="abs">${d.atoms.length} at</span>` +
       (d.element.includes("H") ? `<label title="show hydrogens"><input type="checkbox" ${mol.hideH ? "" : "checked"}>H</label>` : "") +
@@ -1687,8 +1715,32 @@ function renderMapList() {
     num.onchange = () => setLevel(m, +num.value, num);
     const scale = document.createElement("div");
     scale.className = "scale";
+    // blur (B > 0) / sharpen (B < 0): the map's coefficients times exp(-B/(4 d²)), applied to the map as read
+    const blur = document.createElement("div");
+    blur.className = "blur";
+    blur.innerHTML = `<button type="button" title="Sharpen: B − ${BLUR_STEP} Å²">Sharpen</button>` +
+      `<label title="B applied to the map (Å²): > 0 blurred, < 0 sharpened, 0 as read">B <input type="number" step="${BLUR_STEP}"> Å²</label>` +
+      `<button type="button" title="Blur: B + ${BLUR_STEP} Å²">Blur</button>` +
+      `<button type="button" class="reset" title="Back to the map as read">as read</button>`;
+    const [sharpen, blurBtn, reset] = blur.querySelectorAll("button");
+    const bnum = blur.querySelector("input");
+    bnum.value = i.b_blur || 0;
+    reset.hidden = !i.b_blur;
+    blur.classList.toggle("on", !!i.b_blur);
+    const setB = (b) => {          // quick clicks add up in the field; one request once they stop
+      bnum.value = b;
+      blurPending.set(id, b);
+      status(`Map [${id}]: B ${b > 0 ? "+" : ""}${b} Å²…`);
+      clearTimeout(blurTimers.get(id));
+      blurTimers.set(id, setTimeout(() => { blurPending.delete(id); cmd("blur_map", { map_id: id, b }); }, 250));
+    };
+    if (blurPending.has(id)) bnum.value = blurPending.get(id);     // a re-render must not drop clicks still pending
+    sharpen.onclick = () => setB((+bnum.value || 0) - BLUR_STEP);
+    blurBtn.onclick = () => setB((+bnum.value || 0) + BLUR_STEP);
+    reset.onclick = () => setB(0);
+    bnum.onchange = () => setB(+bnum.value || 0);
     m.ui = { range, num, scale };
-    wrap.append(div, lvl, scale);
+    wrap.append(div, lvl, blur, scale);
     box.appendChild(wrap);
     updateLevelUI(m);
     const o = document.createElement("option");
@@ -1703,6 +1755,8 @@ function renderMapList() {
 // Levels as in shared pages: sliders on a log scale from 1σ (difference maps) or 0.3σ (density) to the map's largest
 // value, so the usual 1-6σ get most of the travel and the strongest peaks are still in reach.
 const levelStep = (m) => (m.info.kind === "diff" ? 0.5 : 0.25);
+const BLUR_STEP = 20;     // Å² per Blur / Sharpen click
+const blurTimers = new Map(), blurPending = new Map();   // per map: the request waiting for clicks to stop
 const fmt3 = (v) => { const a = Math.abs(v); return a && (a < 1e-3 || a >= 1e5) ? v.toExponential(2) : String(+v.toPrecision(3)); };
 function levelRange(m) {
   const lo = m.info.kind === "diff" ? 1 : 0.3;

@@ -145,6 +145,21 @@ body.preview #labels { display: none; }
 @media (max-width: 560px) { #open-list .ent { grid-template-columns: minmax(0, 1fr) 5.5em; } #open-list .ent .kd, #open-list .ent .dt { display: none; } }
 #open-add-msg { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }
 
+/* refinement space switch in the toolbar: Reciprocal | Real space (the lit one is used by every zone tool) */
+#space-seg { display: inline-flex; margin: 0 4px; }
+#space-seg button { border-radius: 0; }
+#space-seg button:first-child { border-radius: 4px 0 0 4px; }
+#space-seg button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
+#space-seg button[aria-pressed="true"] { background: #4a3f12; border-color: var(--accent); color: #fff; position: relative; }
+#space-seg button:disabled { opacity: .35; }
+
+/* blur / sharpen row under each map's level slider */
+.mapitem .blur { display: flex; align-items: center; gap: 5px; padding-left: 22px; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.mapitem .blur button { padding: 0 6px; line-height: 17px; font-size: 11px; }
+.mapitem .blur input[type=number] { width: 4.2em; text-align: right; font-variant-numeric: tabular-nums; padding: 1px 3px; }
+.mapitem .blur.on label { color: var(--accent); }
+.mapitem .blur.on input { border-color: var(--accent); }
+
 /* input: touch gestures go to the view, not to page scrolling or zoom; the help's "Controls for" choice */
 #viewport canvas { touch-action: none; }
 #input-choice { margin: 0 0 8px; gap: 0; }

@@ -1,7 +1,7 @@
 # Moorlight
 
-A small Coot 0.9-style model-building viewer that runs in the browser, with real-space refinement
-built on TorchRef restraints and Claude built in. Made for TorchRef (difference) refinement results.
+A small Coot 0.9-style model-building viewer that runs in the browser, with zone refinement in reciprocal space
+by TorchRef (a real-space fit where there are no observed data) and Claude built in. Made for TorchRef (difference) refinement results.
 
 ```bash
 pip install moorlight                 # pulls in TorchRef, gemmi, torch (CPU is fine)
@@ -21,6 +21,11 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
 
   `load_mtz` takes a `label` (map name), explicit `columns` (`F,PHI[,kind[,name]]`) and a `d_min` to compare data sets at
   matched resolution. Maps can be renamed (`rename_map`).
+  *Blur* / *Sharpen* under each map's level slider apply a B-factor to the map (20 Å² per click, or type B): its
+  coefficients are multiplied by exp(−B/(4d²)), so B > 0 brings out weak, disordered features and B < 0 high-resolution
+  detail; *as read* (B = 0) restores it (`blur_map map_id= b=`). B is applied to the map as read, the level stays in σ,
+  and sharpening never amplifies beyond the data's resolution. It works for MTZ and CCP4 maps, survives `reload` and
+  *Update phases*, and is saved in session manifests (`b_blur`).
 
   Maps are drawn as Coot-style chicken wire within a 10 Å radius of the centre. The scroll wheel changes the level of the map marked ●.
   Each map has a level slider (log scale up to the map's strongest value, as in shared pages), the level in σ and on the
@@ -30,7 +35,20 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   (the map colour for density), brighter towards 3 × level, contour lines at 1, 2, 4 … × level. The live plane faces you
   through the centre and follows the view; *Fix plane* locks it to the molecule, *Depth* moves it along its normal,
   *Thickness* shows the strongest value within the slab, *Through selected atoms* lays it through the labelled atoms.
-- **Real-space refinement.** Choose a zone, the residue ±1 (R), a sphere (Shift-R), or a new alternative conformer. Each refinement builds TorchRef restraints (bonds, angles, torsions, planes, chirals; ligand CIFs included) for the moving residues plus a fixed shell around them. These are minimised against the refinement map (the one marked **R**) with live updates in the view. Drag an atom to pull it; Enter accepts, Esc rejects. Fixed atoms never move.
+- **Refinement, in reciprocal or real space.** Choose a zone, the residue ±1 (R), a sphere (Shift-R), or a new
+  alternative conformer. *Reciprocal* | *Real space* in the toolbar decides how every zone tool refines (`set_refinement_options
+  space=`; `refine space=` for one call). *Reciprocal* needs observed data and is greyed out without them.
+  In reciprocal space (an MTZ with F/SIGF or I/SIGI loaded, e.g. `refined.mtz`), the whole model goes into a
+  TorchRef refinement and its full loss is minimised: the ML target against all reflections plus TorchRef's geometry
+  restraints for the whole model. Only the zone's coordinates are given to the optimiser; B-factors and occupancies
+  stay fixed, and every other atom still contributes to F_calc. The banner shows R and Rfree (start values in
+  brackets). Drag an atom to pull it (a spring is added to the loss while you drag; Adam follows the drag, L-BFGS
+  settles the zone); Enter accepts, Esc rejects. Fixed atoms never move. The first refinement of a model takes a few
+  seconds to set up, later ones start at once while the atoms stay the same. *Update phases* computes new 2mFo-DFc
+  and mFo-DFc from the current model (TorchRef, scaled and σA-weighted) and puts them in place of the shown maps of
+  that data set (`update_phases`). *Real space* fits the zone to the refinement map (marked **R**) with TorchRef
+  restraints for the moving residues and a shell around them; it is the only choice without observed data (CCP4 maps
+  only) and for the difference target. The Refinement panel says which one is used.
 - **Difference target.** Set the refinement target to *difference* (or *map + difference*). Moving atoms are then fitted so that the model's light-minus-dark density matches a difference map (WDF by default), with a fitted scale. The dark reference is D.pdb for TorchRef difference refinement, otherwise the residue's other alternative conformers, otherwise the starting coordinates. The banner shows the live difference CC.
 - **Repulsion.** Non-bonded repulsion is off by default, so you can pull atoms on top of each other. Tick *atoms repel* to switch it on.
 - **Building.** Alternative conformers, rotamers ranked by density, mutate, pepflip, adding residues at either terminus, renumbering, deleting, waters (W, or *Find water sites*), ions, ligands from a CIF that contains coordinates, occupancy/B, undo/redo, save.
@@ -38,8 +56,10 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   Each peak carries its rank among all peaks of that sign in the cell ("15th of 560 above 3.5σ").
 - **Tours.** A tour is a list of stops, each a saved view (centre, rotation, zoom, slab, visible molecules and maps with their
   levels, labels and distances) plus a short text. Claude builds one with `tour_add` and `tour_save`. You can step through it
-  with ◀ ▶ in the Display tab, and share it as a JSON file: `tour_load` opens the models and maps it needs. Single views can
-  be saved with `save_view` / `restore_view`.
+  with ◀ ▶ in the Display tab. A saved tour is a session manifest (see below) that opens on its first stop: share the file,
+  or write it next to the data on a cluster (`tour_save path=host:/…`), and opening it (*Open…*, `tour_load`,
+  `load_session`, the command line) opens the models and maps that are not open yet. Older tour files still open.
+  Single views can be saved with `save_view` / `restore_view`.
 - **Publication figures without scripting.** Click the atoms that matter (they get labels), press *Figure…* and *Make
   figure*. *Preview* in the toolbar shows the view as the figure will look (white, figure look, placed labels;
   maps stay mesh and become surfaces in the figure). The *figure look* (on by default, for the render only) draws the main chain of stick models as cartoon and only
@@ -65,6 +85,41 @@ and a touch screen get the controls of shared pages: on a trackpad two-finger sc
 to the scroll, pinch zooms and two-finger click-drag translates; on a touch screen one finger rotates, two fingers pinch
 and translate, tap is a click and double-tap centres. Press `?` for keys and the controls in use; it also lets you fix
 the choice.
+
+## Sessions: process on a cluster, look locally
+
+A session manifest (`*.moorlight.json`) says what to open and how to show it: models with names, colours and
+visibility; maps with their columns (`F*W` weights such as `dF*W_InVa`), kind, name, contour level (in σ, or absolute
+as in Coot), radius, visibility and blur / sharpening B (`b_blur`); restraint dictionaries; the view; tour stops; and the data for reciprocal-space
+refinement. Paths in it are relative to the manifest, so a pipeline on a cluster writes one next to its results and
+it opens locally or over SSH the same way:
+
+```bash
+moorlight cluster:/data/.../run1/session.moorlight.json     # files fetched over SSH as needed
+moorlight cmd load_session path=run1/session.moorlight.json replace=true
+moorlight cmd save_session path=cluster:/data/.../run1/review.moorlight.json   # the current state, written back
+```
+
+Writing one needs only the standard library (Python >= 3.6), so it runs in any cluster environment:
+
+```python
+from moorlight.manifest import Manifest
+m = Manifest("ligand site", folder="/data/.../run1")
+m.model("model.pdb", name="dark model")
+m.map("maps/difference_map.mtz", f="dF*W_InVa", phi="PHDELWT", kind="diff",
+      name="45 ps: observed", level_abs=0.004, visible=True, radius=14)
+m.refinement(data="dark.mtz", columns="F,SIGF")       # only if reciprocal-space refinement should use these data
+m.view(center=(12.0, 4.5, -8.2))
+m.write("session.moorlight.json")
+```
+
+A script can add tour stops too (`m.stop("site 1", "text", center=(…), maps=["45 ps: observed"])`: the maps and
+models named are shown there, the manifest's others hidden); the manifest then opens on the first stop. Or write the
+JSON directly; [moorlight/manifest.py](moorlight/manifest.py) lists every field. *Open…* opens
+manifests like any file, Moorlight tour files open the same way, and a file that cannot be read is reported while the
+rest loads. An MTZ holding several observed data sets (dark and light in a difference file) is never picked for
+reciprocal-space refinement on its own; name the data and columns in the manifest or with `set_refinement_options
+data= columns=`.
 
 ## Remote data over SSH
 
@@ -186,7 +241,8 @@ options: `copies`, `toward`, `perpendicular-to`, `thickness`, `center`, `offset`
 
 ## Notes / limits (v0.1)
 
-- Real-space refinement uses trilinear interpolation of the map and a simple non-bonded repulsion. Ramachandran restraints are not used yet.
+- The real-space fit (no observed data) uses trilinear interpolation of the map and a simple non-bonded repulsion.
+  Ramachandran restraints are not used there.
 - Hydrogens are left out of refinement and follow their parent atom afterwards.
 - Ligands need coordinates in the CIF (from acedrg, grade or eLBOW). There's no RDKit conformer generation yet.
 - Rotamers come from the Penultimate library (modal χ values), ranked by mean density at the side-chain atoms.

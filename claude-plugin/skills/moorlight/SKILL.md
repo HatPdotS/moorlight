@@ -1,6 +1,6 @@
 ---
 name: moorlight
-description: Install, open and drive Moorlight, a Coot 0.9-style crystallographic model viewer with TorchRef real-space refinement, inside the Claude Code session's built-in browser. Use when the user wants to look at a model with its maps (PDB/mmCIF + MTZ or CCP4 maps, TorchRef or phenix refinement output, difference maps), open "Moorlight" or "Coot", inspect density, compare data sets, or do real-space refinement and model building.
+description: Install, open and drive Moorlight, a Coot 0.9-style crystallographic model viewer with TorchRef zone refinement in reciprocal space, inside the Claude Code session's built-in browser. Use when the user wants to look at a model with its maps (PDB/mmCIF + MTZ or CCP4 maps, TorchRef or phenix refinement output, difference maps), open "Moorlight" or "Coot", inspect density, compare data sets, or do refinement and model building.
 ---
 
 # Moorlight in the built-in browser
@@ -58,11 +58,15 @@ Values are read as JSON when possible (numbers, `true`, lists), otherwise as str
 `A/85 CA`, `A/85 LYS CA:B` (altloc B), `2#A/85 SG` (molecule 2), `A/85` (residue centroid).
 
 What the commands cover:
-- **Loading:** `load_model`, `load_mtz` (TorchRef, phenix, Fo-Fo and polder columns detected; `label`, `columns`, `d_min`),
+- **Sessions:** `load_session` opens a `*.moorlight.json` manifest (models, maps with columns/levels/visibility, view;
+  relative paths follow the manifest, also over SSH); `save_session` writes the current state as one. To show results of
+  processing on a cluster, write a manifest there (`moorlight.manifest.Manifest`, standard library only) and open it.
+- **Loading:** `load_model` (`name`), `load_mtz` (TorchRef, phenix, Fo-Fo and polder columns detected; `label`, `columns`, `d_min`),
   `load_map`, `load_torchref`, `reload` after a refinement finished; `open_path` opens any of these by type. Paths on
   another machine work over SSH as `host:/path` or `name:path` (named remotes: `remotes_list`, `remote_add`); `browse`
   lists a local or remote folder.
 - **Showing:** `goto`, `goto_atom`, `frame_atoms`, `set_center`, `set_map` (visible, level in σ, colour), `rename_map`,
+  `blur_map` (B-factor: > 0 blurs, < 0 sharpens, 0 restores the map as read),
   `set_molecule` / `solo` (visibility, carbon colour), `label_atoms`, `show_distance`, `screenshot`;
   `slice` draws the map on a plane (as in shared pages): `slice atoms='["A/401 C1", "A/401 C2", "A/401 C3"]'` lays it
   through atoms and turns the view onto it, `fix`, `depth`, `thickness`, `style=mesh` goes back. It returns the strongest
@@ -72,11 +76,15 @@ What the commands cover:
 - **Display for figures:** `show_zone`, `set_molecule style=cartoon`, `show_hbonds`, `show_distance style=hbond`.
 - **Figures:** `figure_preview` (the user sees the figure look in the viewer), `figure` (current view at journal size, nested map surfaces, carved, SVG labels, legend draft, optional
   PyMOL script), `figure_tour` (one per tour stop).
-- **Building and refinement:** `refine` (map, difference-map or both targets), `accept_refinement` / `reject_refinement`,
+- **Building and refinement:** `refine` in the space chosen with `set_refinement_options space=reciprocal|real`
+  (or `space=` per call): reciprocal against the observed data (needs an MTZ with F/SIGF; only the zone moves) or a
+  real-space fit to the R map (also the difference-map target); `update_phases` (maps from the current model),
+  `accept_refinement` / `reject_refinement`,
   `fix_atoms`, `add_altconf`, `rotamers` / `set_rotamer`, `mutate`, `flip_peptide`, `add_water`, `add_ion`, `find_waters`,
   `add_ligand`, `add_residue`, `renumber`, `delete`, `set_occupancy`, `set_bfactor`, `undo` / `redo`, `save_model`.
-- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour can be stepped
-  through with ◀ ▶ in the viewer without an agent.
+- **Views and tours:** `save_view` / `restore_view`; `tour_add`, `tour_save`, `tour_load`, `tour_goto`. A saved tour is a
+  session manifest opening on its first stop (also `load_session`, also host:/path); it can be stepped through with ◀ ▶ in
+  the viewer without an agent.
 
 ## Working with the user
 

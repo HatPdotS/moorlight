@@ -67,7 +67,7 @@ def _short_state(s):
     if v.get("selection_atoms"):
         lines.append("selected atoms: " + ", ".join(v["selection_atoms"][:20]))
     if st.get("refinement"):
-        lines.append(f"real-space refinement running on {st['refinement']['moving_atoms']} atoms")
+        lines.append(f"refinement running on {st['refinement']['moving_atoms']} atoms")
     return "\n".join(lines)
 
 

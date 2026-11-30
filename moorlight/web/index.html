@@ -17,10 +17,14 @@
 <div id="app">
   <div id="toolbar">
     <span class="brand">Moorlight</span>
-    <button data-tool="refine_zone" title="Real Space Refine Zone: click first and last atom">Refine zone</button>
+    <button data-tool="refine_zone" title="Refine Zone: click first and last atom">Refine zone</button>
     <button data-tool="refine_triple" title="Refine clicked residue ±1 (key R)">Refine triple</button>
     <button data-tool="refine_sphere" title="Sphere refine around clicked residue (Shift-R)">Sphere</button>
     <button data-tool="altconf" title="Add alternative conformer to clicked residue, then pull it">Alt conf</button>
+    <span class="seg" id="space-seg" role="group" aria-label="Refinement space">
+      <button id="space-recip" aria-pressed="false" title="Refine in reciprocal space: TorchRef's full loss against the observed data, only the zone's coordinates move">Reciprocal</button><button id="space-real" aria-pressed="false" title="Refine in real space: fit the zone to the refinement map (R)">Real space</button>
+    </span>
+    <button id="btn-phases" title="New 2mFo-DFc and mFo-DFc from the current model (TorchRef, against the observed data); replaces the shown maps of that data set">Update phases</button>
     <button data-tool="rotamers" title="Rotamers of clicked residue">Rotamers</button>
     <button data-tool="mutate" title="Mutate clicked residue">Mutate</button>
     <button data-tool="flip" title="Peptide flip (clicked residue / next)">Pepflip</button>
@@ -94,9 +98,10 @@
           <p class="hint" style="margin:2px 0">The live plane faces you and follows the view; Fix plane locks it to the molecule.</p>
         </div>
         <h3>Refinement</h3>
+        <div id="rsr-space" class="hint"></div>
         <div class="row"><label style="width:62px">target</label>
           <select id="rsr-target">
-            <option value="map">map (R)</option>
+            <option value="map" title="observed data in reciprocal space when an MTZ with F/SIGF is loaded, otherwise the R map">data (or R map)</option>
             <option value="difference">difference (Δ)</option>
             <option value="both">map + difference</option>
           </select></div>
