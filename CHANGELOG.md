@@ -2,7 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
-- **Blur / sharpen maps:** *Blur* / *Sharpen* (±20 Å²) and a B field under each map's level slider, `blur_map map_id= b=`:
+- **Blur / sharpen maps:** a **B** button on each map opens a row with a B field and *Apply* (or Enter); hidden by
+  default, the button shows the B while one is applied. B is capped at +1000 Å² and at the larger of −300 Å² and a
+  10⁶-fold boost at the data's resolution (map info `b_limits`); values outside are set to the limit. `blur_map map_id= b=`:
   the map's coefficients times exp(−B/(4d²)), applied to the map as read (B = 0 restores it); no amplification beyond
   the data's resolution; MTZ and CCP4 maps; kept through `reload` and *Update phases*; saved in session manifests
   (`b_blur`).

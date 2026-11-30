@@ -1564,6 +1564,7 @@ function renderMapList() {
       (i.kind === "diff"
         ? `<span title="difference map (target: difference)" style="cursor:pointer;color:${S.rsrSettings?.diff_map === id ? "#4fd0ff" : "#444"}">Δ</span>`
         : `<span style="width:0.7em"></span>`) +
+      `<button type="button" class="blur-toggle" aria-expanded="false">B</button>` +
       `<button title="Close">×</button>`;
     const nm = div.querySelector(".name");
     nm.textContent = `[${id}] ${i.name}`;
@@ -1592,30 +1593,54 @@ function renderMapList() {
     num.onchange = () => setLevel(m, +num.value, num);
     const scale = document.createElement("div");
     scale.className = "scale";
-    // blur (B > 0) / sharpen (B < 0): the map's coefficients times exp(-B/(4 d²)), applied to the map as read
+    // blur (B > 0) / sharpen (B < 0): the map's coefficients times exp(-B/(4 d²)), applied to the map as read.
+    // Hidden until the map's B button opens it; the button shows the B while one is applied.
     const blur = document.createElement("div");
     blur.className = "blur";
-    blur.innerHTML = `<button type="button" title="Sharpen: B − ${BLUR_STEP} Å²">Sharpen</button>` +
-      `<label title="B applied to the map (Å²): > 0 blurred, < 0 sharpened, 0 as read">B <input type="number" step="${BLUR_STEP}"> Å²</label>` +
-      `<button type="button" title="Blur: B + ${BLUR_STEP} Å²">Blur</button>` +
-      `<button type="button" class="reset" title="Back to the map as read">as read</button>`;
-    const [sharpen, blurBtn, reset] = blur.querySelectorAll("button");
+    const [blo, bhi] = i.b_limits || [-300, 1000];
+    blur.innerHTML = `<label title="B in Å²: > 0 blurs, < 0 sharpens, 0 = map as read. Allowed here: ${fmtB(blo)} to ${fmtB(bhi)}.">` +
+        `Blur / sharpen B <input type="number" step="any" min="${blo}" max="${bhi}"> Å²</label>` +
+      `<button type="button" title="Apply this B to the map as read (Enter)">Apply</button>`;
+    const apply = blur.querySelector("button");
     const bnum = blur.querySelector("input");
-    bnum.value = i.b_blur || 0;
-    reset.hidden = !i.b_blur;
+    bnum.setAttribute("aria-label", `Blur / sharpen B of ${i.name} (Å²)`);
+    bnum.value = blurDraft.has(id) ? blurDraft.get(id) : (i.b_blur || 0);    // a redraw keeps what is being typed
     blur.classList.toggle("on", !!i.b_blur);
-    const setB = (b) => {          // quick clicks add up in the field; one request once they stop
-      bnum.value = b;
-      blurPending.set(id, b);
-      status(`Map [${id}]: B ${b > 0 ? "+" : ""}${b} Å²…`);
-      clearTimeout(blurTimers.get(id));
-      blurTimers.set(id, setTimeout(() => { blurPending.delete(id); cmd("blur_map", { map_id: id, b }); }, 250));
+    const toggle = div.querySelector(".blur-toggle");
+    const showToggle = () => {
+      const open = blurOpen.has(id), b = i.b_blur || 0;
+      blur.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.classList.toggle("on", !!b);
+      toggle.textContent = b ? `B ${fmtB(b)}` : "B";
+      toggle.title = (open ? "Hide" : "Show") + " blur / sharpen" + (b ? ` (this map: B ${fmtB(b)} Å²)` : "");
     };
-    if (blurPending.has(id)) bnum.value = blurPending.get(id);     // a re-render must not drop clicks still pending
-    sharpen.onclick = () => setB((+bnum.value || 0) - BLUR_STEP);
-    blurBtn.onclick = () => setB((+bnum.value || 0) + BLUR_STEP);
-    reset.onclick = () => setB(0);
-    bnum.onchange = () => setB(+bnum.value || 0);
+    toggle.onclick = () => {
+      if (blurOpen.has(id)) blurOpen.delete(id); else blurOpen.add(id);
+      showToggle();
+      if (blurOpen.has(id)) bnum.focus();
+    };
+    showToggle();
+    const doApply = async () => {
+      // a number field reports text that is not a number as "": never apply that as B = 0
+      const raw = bnum.value.trim();
+      if (bnum.validity.badInput || (raw !== "" && !Number.isFinite(Number(raw)))) {
+        status(`Map [${id}]: that is not a number; type a B such as 50 (blur) or -30 (sharpen)`); bnum.focus(); return;
+      }
+      if (raw === "") { status(`Map [${id}]: type a B (0 for the map as read)`); bnum.focus(); return; }
+      const want = Number(raw);
+      const b = Math.min(bhi, Math.max(blo, want));
+      blurDraft.delete(id);
+      status(`Map [${id}]: applying B ${fmtB(b)} Å²…`);
+      try {
+        const r = await cmd("blur_map", { map_id: id, b });
+        status(`Map [${id}] ${i.name}: B ${fmtB(r.b_blur)} Å²` +
+          (r.b_blur !== want ? ` (asked ${fmtB(want)}; allowed ${fmtB(r.b_limits[0])} to ${fmtB(r.b_limits[1])})` : ""));
+      } catch (e) { /* cmd shows the error */ }
+    };
+    bnum.addEventListener("input", () => blurDraft.set(id, bnum.value));
+    bnum.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doApply(); } });
+    apply.onclick = doApply;
     m.ui = { range, num, scale };
     wrap.append(div, lvl, blur, scale);
     box.appendChild(wrap);
@@ -1632,8 +1657,9 @@ function renderMapList() {
 // Levels as in shared pages: sliders on a log scale from 1σ (difference maps) or 0.3σ (density) to the map's largest
 // value, so the usual 1-6σ get most of the travel and the strongest peaks are still in reach.
 const levelStep = (m) => (m.info.kind === "diff" ? 0.5 : 0.25);
-const BLUR_STEP = 20;     // Å² per Blur / Sharpen click
-const blurTimers = new Map(), blurPending = new Map();   // per map: the request waiting for clicks to stop
+const blurOpen = new Set();     // maps whose blur / sharpen row is open
+const blurDraft = new Map();    // map id -> B being typed (not applied yet)
+const fmtB = (b) => (b > 0 ? "+" : b < 0 ? "−" : "") + Math.abs(b);
 const fmt3 = (v) => { const a = Math.abs(v); return a && (a < 1e-3 || a >= 1e5) ? v.toExponential(2) : String(+v.toPrecision(3)); };
 function levelRange(m) {
   const lo = m.info.kind === "diff" ? 1 : 0.3;
