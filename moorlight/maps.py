@@ -89,6 +89,36 @@ def map_from_mtz(mtz, f, phi, sample_rate=3.0, d_min=None):
     return a.transform_f_phi_to_map(sample_rate=sample_rate)
 
 
+def blur_grid(grid, b, d_min=None):
+    """The map with its Fourier coefficients multiplied by exp(-B s^2 / 4), s = 1/d: B > 0 blurs, B < 0 sharpens.
+    Works from the map itself (forward and back FFT), so it needs no MTZ. When sharpening, terms beyond d_min (the
+    data's resolution, if known) are left out instead of amplified."""
+    fphi = gemmi.transform_map_to_f_phi(grid, half_l=True)
+    arr = np.array(fphi, copy=False)
+    nu, nv, nw = arr.shape
+    h = np.fft.fftfreq(nu, 1 / nu)[:, None, None]
+    k = np.fft.fftfreq(nv, 1 / nv)[None, :, None]
+    l = np.arange(nw)[None, None, :]                        # half_l: l = 0 .. nw-1 only
+    fr = np.array(grid.unit_cell.frac.mat.tolist())          # s (Å^-1, Cartesian) = h_row @ frac
+    s2 = sum((h * fr[0, j] + k * fr[1, j] + l * fr[2, j]) ** 2 for j in range(3))
+    if b < 0:
+        # never amplify beyond the data: past their resolution the coefficients are only FFT round-off, and
+        # exp(|B| s^2 / 4) would blow it up. Without a known d_min, the data end where |F| falls to ~1e-4 of its peak.
+        if d_min:
+            s2_max = 1.0 / d_min ** 2
+        else:
+            mag = np.abs(arr)
+            sig = mag > 1e-4 * mag.max()
+            s2_max = float(s2[sig].max()) if sig.any() else 0.0
+        factor = np.where(s2 <= s2_max * 1.0001, np.exp(-float(b) / 4.0 * s2), 0.0)
+    else:
+        factor = np.exp(-float(b) / 4.0 * s2)
+    arr *= factor.astype(arr.dtype)
+    out = gemmi.transform_f_phi_grid_to_map(fphi)
+    out.spacegroup = grid.spacegroup
+    return out
+
+
 def detect_columns(mtz: gemmi.Mtz):
     """Return list of (f, phi, kind, label) found in the MTZ, plus unpaired F/P columns."""
     labels = {c.label: c.type for c in mtz.columns}
@@ -181,6 +211,8 @@ class XMap:
         self.d_min = None      # user resolution cut-off (None: all data)
         self.radius = 10.0  # contour box half-width in Å (Coot's "map radius")
         self.style = "mesh"
+        self.b_blur = 0.0      # B (Å^2) applied to the map: > 0 blurred, < 0 sharpened, 0 as read
+        self._base = None      # the values as read while a B is applied
 
     @property
     def grid(self) -> gemmi.FloatGrid:
@@ -217,6 +249,23 @@ class XMap:
         x.d_min = d_min
         return x
 
+    def blur(self, b):
+        """Apply B (Å^2) to the map as read: > 0 blurs, < 0 sharpens, 0 restores it. Levels stay in sigma."""
+        b = round(float(b), 2)
+        if self._base is None:
+            self._base = self.grid                # the values as read
+        self.b_blur = b
+        self.grid = self._base if b == 0 else blur_grid(self._base, b, self.resolution if self.f else None)
+        if b == 0:
+            self._base = None
+
+    def set_base(self, grid):
+        """New values as read (e.g. reloaded): the current B is applied to them."""
+        self._base = None
+        self.grid = grid
+        if self.b_blur:
+            self.blur(self.b_blur)
+
     def info(self):
         return {
             "id": self.id, "name": self.name, "kind": self.kind, "source": self.source,
@@ -224,6 +273,7 @@ class XMap:
             "level_abs": self.level_sigma * self.rms, "visible": self.visible,
             "color": self.color, "radius": self.radius, "resolution": round(self.resolution, 2), "d_min": self.d_min,
             "max_sigma": None if self.max_sigma is None else round(self.max_sigma, 2),
+            "b_blur": self.b_blur,
         }
 
     def spacing(self):
