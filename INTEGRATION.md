@@ -48,6 +48,7 @@ Rules:
 | 20 | Fix: the clicked atom, selection, labels and distances of a closed molecule (or of atoms gone after edits / a restart) are forgotten instead of staying on screen and making view updates throw | `fix-clicked-atom` (957f060, from `main`) | in `dev` (8237683) | PR #8 open |
 | 21 | Fix for 16: trackpad detection also from a click-drag's scroll events, so a two-finger click-drag pans from the first gesture after a page load | `exp/trackpad-detect` (676712b) | in `dev` (afb3d81) | – |
 | 22 | Ribbon top row: tabs on the left, quick access (undo, redo, quick tools) on the right next to `?` and the side panel toggle (still last); markup and styles only | `exp/ribbon-layout` (b8cf69e, 07c56ad) | in `dev` (f5db723) | – |
+| 23 | Scroll wheel, trackpad scroll and + / − set the level of the only map shown; with several shown, the ● map's | `exp/scroll-only-map` (569e2fd) | in `dev` | – |
 
 Sessions and their places: the main checkout is on `exp/session-manifest` (merged; next work there goes on a new `exp/` branch); every other feature gets its own
 worktree under `.claude/worktrees/`; the integration session works in `.claude/worktrees/integration` (`dev`).
@@ -164,3 +165,4 @@ Starting a viewer also rewrites `~/.moorlight/server.json`, which `moorlight cmd
 - 2026-12-01 — pushed `dev` to the fork (9887464..bf4ccdc). Integrated 20 (fix-clicked-atom, PR #8): merge 8237683, clean; smoke 14/14; `dev` viewer with two models: a label pair and a distance on the second, then closing it: 3 overlays → 0, no page errors on the next view change. (Port 8812 was another session's test viewer; mine moved to 8813, so check the port a test viewer reports.)
 - 2026-12-01 — integrated 21 (trackpad detection, web only): merge afb3d81, clean; smoke 14/14; the branch's fresh-page test (pan, not zoom; level unchanged; mouse wheel still switches to mouse) stands. The user's dev viewer on 8802 already runs the ribbon server code, so a page reload after moving its worktree is enough.
 - 2026-12-01 — integrated 22 (ribbon layout): merge f5db723; the branch already contained the current `dev`, so its viewer check (one-line top row at 1280 and 768, right-click menu on screen, no script errors) stands; smoke 14/14.
+- 2026-12-01 — integrated 23 (scroll sets the only shown map's level, web only); the branch contained the current `dev`, so its viewer test (both / one map shown, ● on either: exactly the expected map changes by 0.1 σ) stands; smoke 14/14.
