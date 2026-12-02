@@ -1939,7 +1939,7 @@ function renderMolList() {
   box.innerHTML = "";
   // the models; each mixed model as a parent with its dark and light under it (a model that is part of a mixed model
   // is listed there, not again at the top; one shared by two mixed models is under both)
-  const inMix = new Set((S.mixtures || []).flatMap((x) => [x.dark, x.light]));
+  const inMix = new Set((S.mixtures || []).flatMap((x) => [x.dark, ...(x.lights || []).map((c) => c.mol)]));
   for (const [id, mol] of S.mols) if (!inMix.has(id)) box.appendChild(molItem(id, mol));
   for (const mx of S.mixtures || []) box.appendChild(mixItem(mx, "list", !MIXFOLD.has(mx.id), true));
   renderKinMixModels();          // the same rows in the Kinetic tab: one redraw keeps every tick in step
@@ -1958,14 +1958,15 @@ function setMixtures(m) {
 function mixItem(mx, owner, open = false, foldable = false) {
   const wrap = document.createElement("div");
   wrap.className = "mixitem" + (mx.current ? " mix-current" : "");
-  const dark = S.mols.get(mx.dark), light = S.mols.get(mx.light);
+  const comps = [mx.dark, ...(mx.lights || []).map((c) => c.mol)].map((id) => S.mols.get(id));
   const div = document.createElement("div");
   div.className = "item";
   div.innerHTML = (foldable ? `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Fold" : "Unfold"} its models">${open ? "▾" : "▸"}</button>` : "") +
-    `<input type="checkbox" ${dark?.group.visible && light?.group.visible ? "checked" : ""}>` +
+    `<input type="checkbox" ${comps.every((m) => m?.group.visible) ? "checked" : ""}>` +
     `<span class="swatch mix-swatch">M</span><span class="name"></span>` +
     (open ? `<span class="mix-parts"></span>` : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
-    `<button type="button" title="Write it as one model with alternative conformers (where the light differs: the dark's at occupancy × (1 − α), the light's at × α) and open it">PDB</button>` +
+    `<button type="button" class="mix-dup" title="Duplicate: a new mixed model with the same models (none is copied), fractions and freezes">⧉</button>` +
+    `<button type="button" title="Write it as one model with alternative conformers (where lights differ from the dark: the dark's at occupancy × (1 − their αs), each light's at × its α) and open it">PDB</button>` +
     `<button type="button" title="Close the mixed model (its models stay)">×</button>`;
   const [cb] = div.querySelectorAll("input");
   cb.title = "show / hide its dark and lights";
@@ -1976,10 +1977,13 @@ function mixItem(mx, owner, open = false, foldable = false) {
     ` · dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
   const M = String(mx.id);
   nm.onclick = () => { if (!mx.current) cmd("mixture_set", { mixture: M, current: true }).catch(() => {}); };
+  nm.title += " · double-click: rename";
+  inlineRename(nm, mx.name, (v) => cmd("mixture_set", { mixture: M, name: v }));
+  div.querySelector(".mix-dup").onclick = () => mixCmd("mixture_duplicate", { mixture: M });
   const fb = foldable ? div.querySelector(".kin-exp") : null;
   if (fb) fb.onclick = () => { if (MIXFOLD.has(mx.id)) MIXFOLD.delete(mx.id); else MIXFOLD.add(mx.id); renderMolList(); };
   cb.onchange = () => {
-    for (const m of [dark, light]) if (m) m.group.visible = cb.checked;
+    for (const m of comps) if (m) m.group.visible = cb.checked;
     redraw();
     renderMolList();
     cmd("mixture_set", { mixture: M, visible: cb.checked }).catch(() => {});
@@ -2075,7 +2079,8 @@ function molItem(id, mol, label = null) {
     `<button title="Make active (edits apply here)">edit</button><button title="Close">×</button>`;
   const nm = div.querySelector(".name");
   nm.textContent = `${id}: ${d.name}`;
-  nm.title = d.origin ?? d.path ?? "";
+  nm.title = `${d.origin ?? d.path ?? ""} · double-click: rename`;
+  inlineRename(nm, d.name, (v) => cmd("rename_molecule", { mol: id, name: v }));
   const dk = div.querySelector("[data-role=dark]"), lt = div.querySelector("[data-role=light]");
   dk.title = isDark ? "the dark state: reference of difference refinement" + (mix ? " and the mixed model's dark" : "; click to stop using it")
     : "make this the dark state: reference of difference refinement" + (mix ? " and the mixed model's dark" : "");
@@ -2105,6 +2110,30 @@ function molItem(id, mol, label = null) {
   return div;
 }
 const modelName = (id) => `${id}: ${S.mols.get(id)?.data.name ?? "?"}`;
+// double-click a name to rename it in place (Enter or leaving the field keeps it, Escape drops it)
+function inlineRename(span, current, apply) {
+  span.ondblclick = (e) => {
+    e.stopPropagation();
+    const inp = document.createElement("input");
+    inp.value = current;
+    inp.className = "inline-rename";
+    inp.spellcheck = false;
+    inp.setAttribute("aria-label", "New name");
+    span.replaceWith(inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      const v = inp.value.trim();
+      if (ok && v && v !== current) Promise.resolve(apply(v)).catch(() => {}).finally(() => renderMolList());
+      else renderMolList();
+    };
+    inp.onkeydown = (ev) => { if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); };
+    inp.onblur = () => finish(true);
+  };
+}
 async function setDarkModel(id) {
   const mix = curMix();
   try {

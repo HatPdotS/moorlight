@@ -305,3 +305,5 @@ details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-
 #tab-kinetic details.kin-block { margin: 6px 0; }
 #tab-kinetic details.kin-block > summary { font-size: 12px; }
 #tab-kinetic details.kin-block > summary .hint { font-size: 11px; }
+.item .inline-rename { flex: 1; min-width: 80px; font: inherit; padding: 0 3px; }
+.item .mix-dup { padding: 0 5px; }

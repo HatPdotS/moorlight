@@ -204,10 +204,13 @@ traces of a site against delay, and a view of a kinetic refinement run.
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
 - **Mixed models**: session objects, as models and maps are: a dark model and one or more lights, each light with
   its own fraction αᵢ (e.g. two intermediates), F_mix = F_dark + Σ αᵢ·(F_lightᵢ − F_dark). **Models** lists them as
-  parents of their models: the mixed model's row (▾ folds it, a tick showing or hiding all its models, its name, PDB, ×)
+  parents of their models: the mixed model's row (▾ folds it, a tick showing or hiding all its models, its name, ⧉
+  **Duplicate** (a new mixed model with the same models, fractions and freezes; no model is copied, e.g. to try other
+  fractions or another group), PDB, ×)
   with its dark and its lights as model rows under it, each light with its own **α**, **❄** (frozen in refinement)
   and **⊖** (drop it from the mixed model; the model stays); a model in a mixed model is listed there rather than
-  again at the top. Any number can exist and they can share models; one is current (click its name). **New mixed
+  again at the top. Any number can exist and they can share models; one is current (click its name). Double-click
+  a model's or a mixed model's name to rename it (model names must differ: sessions find models by name). **New mixed
   model** makes one from the dark state (else the phase model) and a copy of it as the light; **New light copy**
   (Kinetic tab) adds a further light, a copy of the dark with its own fraction. **D** sets the current mixed model's
   dark (also difference refinement's reference), **L** adds a model as a further light. **PDB** writes it as one

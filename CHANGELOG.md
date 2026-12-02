@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- Models: double-click a model's or a mixed model's name to rename it (a model name already taken is refused); ⧉
+  duplicates a mixed model sharing its models (`mixture_duplicate`). Fixes: a mixed model's second and further lights
+  were listed again at the top of Models, and its tick showed / hid only the first light.
 - Refine: **Δobs, Δcalc, Residual, Fcalc** and the extrapolated maps are maps of their own for the chosen group and data
   set (`kinetic_target_maps`), listed in the Refine section with the map controls; Δcalc (was "Calc") and the
   residual share the observed map's level in noise SD and follow the mixed model. A data set's own map has no ×

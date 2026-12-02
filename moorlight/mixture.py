@@ -308,6 +308,34 @@ class MixtureMixin:
         self._mix_changed(switched or (changed and mx["id"] == self.mix_current), mx if changed else None)
         return self._mx_info(mx)
 
+    @command("Mixed model: duplicate one (default: the current) as a new mixed model that shares its models (none is "
+             "copied): the same dark and lights, fractions and freezes; the duplicate becomes current. E.g. to try "
+             "other fractions, or to use the same models for another group.",
+             {"mixture": ("string", "id or name (default: the current)"), "name": ("string", "default: '<name> (2)'")})
+    def mixture_duplicate(self, mixture=None, name=None):
+        src = self._mixture(mixture)
+        names = {m["name"] for m in self.mixtures.values()}
+        if name:
+            if name in names:
+                raise ValueError(f"there is a mixed model called {name!r} already")
+        else:
+            base = src["name"]
+            k = 2
+            name = f"{base} ({k})"
+            while name in names:
+                k += 1
+                name = f"{base} ({k})"
+        mid = self._mix_next
+        self._mix_next += 1
+        mx = {"id": mid, "name": name, "dark": src["dark"], "lights": [dict(c) for c in src["lights"]],
+              "frozen_dark": src.get("frozen_dark", True), "fcalc_map": None, "note": src.get("note", "")}
+        self.mixtures[mid] = mx           # the dark is drawn as lines already; its style comes back with the last one
+        prev = self.mix_current
+        self.mix_current = mid
+        self.say(f"mixed model {mid} ({name}): a duplicate of {src['name']}, sharing its models")
+        self._mix_changed(prev != mid)
+        return self._mx_info(mx)
+
     @command("Mixed model: close it (default: the current); its models stay. If it was current, the Kinetic tab's "
              "series goes back to TorchRef's maps unless another mixed model becomes current.",
              {"mixture": ("string", "id or name")})

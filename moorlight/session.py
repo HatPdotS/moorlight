@@ -1484,8 +1484,15 @@ class Session(KineticMixin, MixtureMixin, DiffRefineMixin, AnalysisMixin):
              {"mol": ("integer", "molecule id"), "name": ("string", "new name")}, view_only=True)
     def rename_molecule(self, mol, name):
         m = self.mol(int(mol))
-        m.name = str(name)
+        name = str(name).strip()
+        if not name:
+            raise ValueError("give a name")
+        if any(o.name == name for o in self.molecules.values() if o is not m):
+            raise ValueError(f"there is a model called {name!r} already (sessions find models by name)")
+        m.name = name
         self.push_model(m)
+        if any(m.id in [mx["dark"]] + [c["mol"] for c in mx["lights"]] for mx in self.mixtures.values()):
+            self.push_mixtures()             # its mixed models show its name
         return {"mol": m.id, "name": m.name}
 
     @command("Close a molecule.", {**MOL})
