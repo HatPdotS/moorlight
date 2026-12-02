@@ -652,7 +652,7 @@ function setMaps(list, refinementMap) {
   }
   applyMapVisibility();
   renderMapList();
-  if (typeof renderKinDatasets === "function" && KIN.st) renderKinDatasets();
+  if (typeof renderKinDatasets === "function" && KIN.st) { renderKinDatasets(); renderRun(); }
   scheduleContour(true);
 }
 // mesh contours are drawn in Mesh style only (Slice style shows the map on the slice plane instead)
@@ -2786,6 +2786,7 @@ function mapPanelsChanged() {
   renderMapList();
   renderSvd();
   renderKinDatasets();
+  renderRun();
 }
 function renderKinetic() {
   const st = KIN.st;
@@ -2960,7 +2961,12 @@ function renderRun() {
   $("#kin-src-row").classList.toggle("hidden", !(run && st.series.length));
   $("#kin-src").value = st?.trace_source || "series";
   $("#kin-run-name").textContent = run ? run.name : "";
+  for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "run");
+  const rm = $("#kin-run-map");
+  rm.innerHTML = "";
   if (!run) { $("#kin-pop").innerHTML = ""; return; }
+  const runMap = run.map != null ? S.maps.get(run.map) : null;     // the run's map, with the Maps list's controls
+  if (runMap) rm.appendChild(mapItem(run.map, runMap, "run"));
   const pct = (v) => `${(100 * v).toFixed(1)} %`;
   $("#kin-run-sum").textContent = `${run.scheme || run.species.join(", ")} · ` +
     Object.entries(run.tau_ps).map(([k, v]) => `τ ${k} ${fmtDelay(v)}`).join(", ") +

@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic run: its selection and the delay series' pointer follow each other by data set name (series steps move the
+  run, run picks move the series); the run's map switches with them and has the Maps list's controls.
 - Kinetic: the series pointer (slider, current delay, highlighted data set row and trace point) follows the maps
   ticked in the data set list, the Maps list or a map's controls; stepping updates the ticks.
 - **Kinetic contour scale:** the level of the series, run and decomposition maps in noise SD (sigmas), map rms or

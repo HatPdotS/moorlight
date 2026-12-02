@@ -174,7 +174,9 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef
-  phases), with the explained share of the signal. A trace from the run plots observed against model.
+  phases), with the explained share of the signal. A trace from the run plots observed against model. The run's
+  selection and the delay series' pointer follow each other by data set name, and the run's map has the Maps list's
+  controls.
 
 - **Decomp** (side tab, or Decomp in the Kinetic ribbon): one expandable section per method, so far **SVD**:
   singular value decomposition of the delay series or of a run's

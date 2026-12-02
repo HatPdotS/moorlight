@@ -889,10 +889,11 @@ class KineticMixin:
         if level is not None:
             self.kin["level"] = max(1e-3, float(level))
         self.kin["index"] = i
-        if show or level is not None:      # a pointer-only move changes no map: no map list sent (it could undo a tick
-            self._apply_level()            # the server has not heard of yet)
-            if show:
-                self._show_only(series[i])   # one kinetic difference map at a time
+        if show:
+            self._show_only(series[i])         # one kinetic difference map at a time
+        run_changed = self._run_follow(series[i])
+        if show or level is not None or run_changed:   # a pointer-only move that changes no map sends no map list
+            self._apply_level()                          # (it could undo a tick the server has not heard of yet)
             self.push_maps()
         self.push_kinetic()
         x = series[i]
@@ -1144,6 +1145,21 @@ class KineticMixin:
             run["view"] = view
         run["index"] = i
         q = rows[i]
+        with self.lock:
+            x = self._run_map(i, bool(show))
+            if show:
+                self._show_only(x)             # one kinetic difference map at a time
+            self._series_follow_run(q["key"])  # the series pointer follows (by data set name)
+        self.push_maps()
+        self.push_kinetic()
+        return {"index": i, "of": len(rows), "key": q["key"], "delay": q["delay"], "view": run["view"], "map": x.id,
+                "fractions": q["fractions"], "explained": q["explained"]}
+
+    def _run_map(self, i, visible):
+        """The run's map for data set i in the current view (replacing the previous one, keeping its radius)."""
+        run = self.kin["run"]
+        q = run["keys"][i]
+        run["index"] = i
         col = {"observed": "dF_obs", "model": "dF_model", "residual": "dF_resid"}[run["view"]]
         w = "" if run["weight"] == "none" else "*W_InVa"
         mtz = gemmi.read_mtz_file(q["mtz"])
@@ -1154,7 +1170,7 @@ class KineticMixin:
         x.sig = "SIGdF" + w
         x.dark_rms = _rms_estimate(mtz, "Fo_dark" + w) if "Fo_dark" in [c.label for c in mtz.columns] else None
         x.kin_run = True
-        x.visible = bool(show)
+        x.visible = bool(visible)
         with self.lock:
             old = self.maps.get(run["map"]) if run["map"] is not None else None
             if old is not None:
@@ -1165,12 +1181,28 @@ class KineticMixin:
             self.maps[x.id] = x
             run["map"] = x.id
             self._set_level(x)
-            if show:
-                self._show_only(x)             # one kinetic difference map at a time
-        self.push_maps()
-        self.push_kinetic()
-        return {"index": i, "of": len(rows), "key": q["key"], "delay": q["delay"], "view": run["view"], "map": x.id,
-                "fractions": q["fractions"], "explained": q["explained"]}
+        return x
+
+    def _series_follow_run(self, key):
+        """The series pointer moves to the data set of the same name as the run's selection (maps untouched)."""
+        series = self._series()
+        j = next((n for n, x in enumerate(series) if self.kin["datasets"][x.kin_ds]["name"] == key), None)
+        if j is not None:
+            self.kin["index"] = j
+
+    def _run_follow(self, x):
+        """The run's selection moves to the data set of the same name as series map x; its map switches to that data
+        set and keeps being shown or hidden. True when the run's map changed."""
+        run = self.kin["run"]
+        if not run:
+            return False
+        name = self.kin["datasets"][x.kin_ds]["name"]
+        j = next((n for n, q in enumerate(run["keys"]) if q["key"] == name), None)
+        if j is None or (j == run["index"] and run["map"] in self.maps):
+            return False
+        old = self.maps.get(run["map"])
+        self._run_map(j, bool(old and old.visible))
+        return True
 
     @command("Kinetic: close the open kinetic run (its map; its models stay open).", {})
     def kinetic_close_run(self):
