@@ -559,6 +559,11 @@ class KineticMixin:
             g["mixture"] = None if str(mixture) in ("0", "") else self._mixture(mixture)["id"]
         for x in [x for x in self.maps.values() if getattr(x, "kin_ds", None) in moved]:
             self.close_map(x.id)                # its map was against the old group's reference
+        if moved and self._group_ref(g) is not None and not (self._kin_thread and self._kin_thread.is_alive()):
+            try:                                 # ... and is made again against the new one (from the cache if it can)
+                self.kinetic_difference_maps(datasets=[str(i) for i in moved if i != g["reference"]])
+            except ValueError:
+                pass
         if visible is not None:
             with self.lock:
                 for x in self._series_all():

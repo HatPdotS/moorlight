@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- Fixes: closing a model that a mixed model uses failed ('light') and left the mixed model pointing at it (a closed
+  light now leaves its mixed models, a closed dark is reported); choosing a dark reference with a mixed model failed
+  the same way; moving a data set to another group dropped its map (it is now made again against the new reference,
+  from the cache when it can); closing a map is logged (a data set's map: Compute difference maps brings it back).
 - **Mixed models with several lights**, each with its own fraction, ❄ and ⊖ (`mixture_set new_light / add_light /
   remove_light / component`); New light copy adds a further light, L adds a model as a light; PDB writes all of them
   as altlocs; refinement refines all lights together (TorchRef ModelCollection over the dark and the lights).

@@ -1458,8 +1458,11 @@ class Session(KineticMixin, MixtureMixin, DiffRefineMixin, AnalysisMixin):
     def close_map(self, map_id):
         self._require_no_rsr()
         map_id = int(map_id)
-        if self.maps.pop(map_id, None) is None:
+        x = self.maps.pop(map_id, None)
+        if x is None:
             raise ValueError(f"no map {map_id}")
+        self.say(f"closed map [{map_id}] {x.name}" + (" (Compute difference maps in the Kinetic tab brings it back "
+                                                      "from the cache)" if getattr(x, "kin_ds", None) else ""))
         if self.refinement_map == map_id:
             self.refinement_map = None
         if self.diff_map == map_id:
@@ -1492,8 +1495,17 @@ class Session(KineticMixin, MixtureMixin, DiffRefineMixin, AnalysisMixin):
         del self.molecules[m.id]
         self.active_mol = next(iter(self.molecules), None)
         self.broadcast({"type": "close_molecule", "mol": m.id})
-        if any(m.id in (mx["dark"], mx["light"]) for mx in self.mixtures.values()):
-            self.push_mixtures()                 # a mixed model lost a model (it says so when used)
+        hit = False
+        for mx in self.mixtures.values():        # a closed light leaves its mixed models; a closed dark is reported
+            n = len(mx["lights"])
+            mx["lights"] = [c for c in mx["lights"] if c["mol"] in self.molecules]
+            if len(mx["lights"]) != n or mx["dark"] == m.id:
+                hit = True
+                self.say(f"{mx['name']}: " + ("its dark model is closed: D on another model" if mx["dark"] == m.id
+                                              else f"{m.name} is no longer one of its lights"))
+        if hit:
+            self.push_mixtures()
+            self.push_kinetic()
         return "ok"
 
     @command("Set which molecule edits apply to.", {"mol": ("integer", "molecule id")}, view_only=True)
@@ -2439,7 +2451,7 @@ class Session(KineticMixin, MixtureMixin, DiffRefineMixin, AnalysisMixin):
         if dark_model is not None:
             self.dark_model = int(dark_model) or None
             mx = self._mixc()
-            if mx and self.dark_model and self.dark_model not in (mx["dark"], mx["light"]):
+            if mx and self.dark_model and self.dark_model not in [mx["dark"]] + [c["mol"] for c in mx["lights"]]:
                 self.mixture_set(dark=self.dark_model)          # one dark state: the current mixed model's follows
         self.push_rsr_settings()
         return self.rsr_settings()

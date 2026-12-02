@@ -3060,7 +3060,7 @@ function renderKinDatasets() {
     f.innerHTML = `<input class="kin-name" spellcheck="false" data-key="n${d.id}" title="name">` +
       `<input class="kin-delay" spellcheck="false" placeholder="delay" title="delay: 3.5 ps, 500 fs, 2 ns or a number in ps" data-key="d${d.id}">` +
       `<label title="in the delay series, the traces and the SVD"><input type="checkbox" ${d.use ? "checked" : ""} ${d.reference ? "disabled" : ""}> in series</label>` +
-      `<select class="kin-grp" title="its group (moving it drops its map until the maps are computed again)"></select>` +
+      `<select class="kin-grp" title="its group: moved, its map is made again against the new group's reference"></select>` +
       `<button title="Remove this data set and its difference map">Remove</button>` +
       `<span class="hint kin-kap">${d.kappa2 != null ? `κ² ${d.kappa2.toFixed(2)} (${d.kappa2_source === "set" ? "given" : "half-sets"})`
         : d.kappa2_source?.startsWith("failed") ? `κ² not measured: ${escHtml(d.kappa2_source)}` : "no half-sets: sigmas as given"} · ${escHtml(d.file)}</span>`;
