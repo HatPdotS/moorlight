@@ -202,37 +202,24 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
-- **Mixed models**: session objects, as models and maps are: a dark and a light model with one light fraction α
-  (default: the kinetic run's activation, else 10 %). **Models** lists them as parents of their models: the mixed
-  model's row (▾ folds it, a tick showing or hiding both its models, its name, α, **PDB**, ×) with its dark and light as
-  model rows under it; a model in a mixed model is listed there rather than again at the top (one shared by two is
-  under both; folded, the row names them: "dark 2 · light 6"). Any number can exist; one is current (click its
-  name). **New mixed model** (Models, or the Kinetic tab) makes one from the dark
-  state (else the phase model) and a copy of it as the light, to refine into the light state; difference refinement of
-  the light then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn as lines
-  under it (its own style comes back when no mixed model has it as dark). **D** and **L** on any model's row set the
-  current mixed model's dark and light, as R and Δ do for maps (D is also difference refinement's reference: one dark
-  state). **PDB** writes it as one model with alternative conformers (where the light differs from the dark: the
-  dark's conformers at occupancy × (1 − α), the light's as further altlocs at × α) and opens it. The Kinetic tab shows
-  the current mixed model with its dark and light as full model rows. The dark defaults to the phase model, since the
-  difference maps' F_dark is computed from it (another dark is allowed, with a note). Saved with the session. On
-  every data set's reflections F_mix = F_dark + α·KSCALE·(F_light − F_dark): F_dark and KSCALE are TorchRef's scaled
-  model and scale from that data set's difference-map MTZ, F_light − F_dark the two molecules' structure factors, so
-  the bulk solvent both share cancels. Its uses, all on amplitudes (the data set's MTZ is written again as
-  `mixture.mtz` next to TorchRef's, with `dF_calc`, `dF_resid`, `Fc_mix`, `PH_mix` and TorchRef's phases kept as
-  `PHDELWT_dark`):
-  - **Update phases**: the observed amplitudes dF·w re-phased with arg F_mix, nothing re-scaled; every series map, the
-    morph map, decomposition and traces use the new phases (they read that MTZ). *Dark phases* goes back to
-    TorchRef's maps exactly. The log gives the mean phase shift.
-  - **Observed / Calc / Residual** (the series maps): the data set's dF, the model's |F_mix| − |F_dark| (what dF
-    measures, for the model) or dF − that, with the same weight and phases, in place (same maps, levels, ticks).
-  - **Fcalc map**: |F_mix| with its phases, as a map (for the data set at the pointer).
-  Recomputing the difference maps applies the mixed model again; *Off* returns the series to TorchRef's maps (the
-  mixed model stays). Commands: `mixture_new`, `mixture_set`, `mixture_close`, `mixture_write`, and in the Kinetic tab
-  `kinetic_update_phases`, `kinetic_series_view`, `kinetic_fcalc_map`, `kinetic_mixture_off`.
-- **Refine** (Kinetic tab, under the mixed model): difference refinement of the current group's mixed model against
-  the group's data: its reference (dark data) and the data set at the series pointer (light data), e.g. the light
-  model against the 3.5 ps pair. *Reciprocal* is TorchRef's collection difference refinement
+- **Mixed models**: session objects, as models and maps are: a dark model and one or more lights, each light with
+  its own fraction αᵢ (e.g. two intermediates), F_mix = F_dark + Σ αᵢ·(F_lightᵢ − F_dark). **Models** lists them as
+  parents of their models: the mixed model's row (▾ folds it, a tick showing or hiding all its models, its name, PDB, ×)
+  with its dark and its lights as model rows under it, each light with its own **α**, **❄** (frozen in refinement)
+  and **⊖** (drop it from the mixed model; the model stays); a model in a mixed model is listed there rather than
+  again at the top. Any number can exist and they can share models; one is current (click its name). **New mixed
+  model** makes one from the dark state (else the phase model) and a copy of it as the light; **New light copy**
+  (Kinetic tab) adds a further light, a copy of the dark with its own fraction. **D** sets the current mixed model's
+  dark (also difference refinement's reference), **L** adds a model as a further light. **PDB** writes it as one
+  model with alternative conformers (where lights differ from the dark: the dark's conformers at occupancy × (1 − their
+  αs), each light's as further altlocs at × its α). The dark defaults to the phase model, since the difference maps'
+  F_dark is computed from it (another dark is allowed, with a note). Saved with the session (`mixtures`, with
+  `lights`; older files with one `light` and `alpha` still open).
+- **Refine** (Kinetic tab, under the mixed model): difference refinement of a mixed model against a group's data: its
+  reference (dark data) and one of its data sets (light data), e.g. the lights against the 3.5 ps pair. **group**,
+  **data set** and **mixed** choose them (defaults: the current group, the data set at its pointer, the group's mixed
+  model; another mixed model chosen becomes the group's). All lights refine together at their fractions (TorchRef's
+  ModelCollection), each with its own restraints. *Reciprocal* is TorchRef's collection difference refinement
   (`torchref.cli.collection_difference_refine`: the dark and light models in a ModelCollection at fractions
   (1 − α, α), the two data sets scaled jointly, a CollectionScaler, the difference target with the light's geometry
   and ADP restraints and the dark/light similarity, in blocks with difference weights 5, 3, 2 and the scale and
@@ -241,10 +228,14 @@ traces of a site against delay, and a view of a kinetic refinement run.
   **occupancy** (atoms below full occupancy, e.g. altlocs) and **α** (B, occupancy and α in reciprocal space), the
   **subset** (the labelled atoms, their residues, residues within N Å of them, or all), and the mixed model's
   components: **❄** on its dark / light rows freezes one (default: the dark frozen; an unfrozen dark is refined
-  against its own data with its own restraints). **Accept** keeps it (α too) and the calc / residual maps follow,
-  **Reject** puts the models back (also by undo). **Residual** shows the group's residual map at the pointer
-  (observed minus the mixed model's calculated difference). Commands: `kinetic_refine`, `kinetic_refine_accept`,
-  `kinetic_refine_reject`, `kinetic_refine_cancel`, `kinetic_residual`, `mixture_set freeze_dark / freeze_light`.
+  against its own data with its own restraints; real space refines one light, the only unfrozen one). **Accept**
+  keeps it (the fractions too) and the calc / residual maps follow, **Reject** puts the models back (also by undo).
+  **Observed / Calc / Residual** and **Fcalc map** (here, for the chosen group and data set) show that data set's
+  observed difference, the mixed model's calculated difference, the residual (observed minus calc) or F_mix. Only
+  α × the shift is well determined: refining α with B free can run away, so hold the fractions unless something
+  anchors them. Commands: `kinetic_refine` (group, dataset, mixture), `kinetic_refine_accept`, `kinetic_refine_reject`,
+  `kinetic_refine_cancel`, `kinetic_view_show`, `kinetic_residual`, `kinetic_fcalc_map`, `mixture_set freeze_dark /
+  freeze_light component`.
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef

@@ -55,7 +55,8 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .mixitem.mix-current > .item .name { color: var(--accent); }
 .item .mix-freeze { padding: 0 3px; border: none; background: none; color: #444; font-size: 12px; line-height: 14px; }
 .item .mix-freeze.on { color: #7fd0ff; }
-#kin-ref-residual[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.item .mix-remove { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 12px; }
+.item .mix-remove:disabled { opacity: .3; }
 .mixitem > .item .kin-exp { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
 .mix-comps .item { border-bottom: none; }
 .item .mix-parts { color: var(--muted); font-size: 11px; white-space: nowrap; }

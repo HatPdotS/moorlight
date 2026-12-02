@@ -1,13 +1,14 @@
 """Difference refinement of a mixed model against a group of data sets (Kinetic tab, Refine).
 
 Reciprocal space is TorchRef's collection difference refinement (``torchref.cli.collection_difference_refine``):
-the mixed model's dark and light models in a ModelCollection with fractions (1 - alpha, alpha), the group's
+the mixed model's dark and light models in a ModelCollection with fractions (1 - sum alpha_i, alpha_1, ...), the group's
 reference (dark data) and the data set at the series pointer (light data) in a DatasetCollection scaled jointly, a
 CollectionScaler, and TorchRef's loss state (difference target, the light's geometry and ADP restraints, dark/light
 coordinate similarity), optimised in TorchRef's blocks (difference weight schedule 5, 3, 2; L-BFGS; solvent and scale
-refitted after each block). Moorlight chooses what refines: the mixed model's unfrozen components (the light; the dark
-too when it is not frozen, then with its own geometry and ADP restraints and the absolute ML target on the data), the
-parameter types (xyz, B, occupancy), the atoms (a subset) and alpha.
+refitted after each block); every further light gets the same geometry, ADP and similarity restraints. Moorlight
+chooses what refines: the mixed model's unfrozen components (the lights; the dark too when it is not frozen, then with
+its own geometry and ADP restraints and the absolute ML target on the data), the parameter types (xyz, B, occupancy),
+the atoms (a subset) and the fractions.
 
 Real space is Moorlight's real-space difference target (rsr.RSRJob): the light fitted to the observed difference map
 of that data set (dark reference: the mixed model's dark), live as any real-space refinement.
@@ -38,30 +39,33 @@ def _keys_of(model):
 
 
 class DiffRefinement:
-    """TorchRef's collection difference refinement of one dark / light pair of models against one dark / light pair
-    of data sets, with Moorlight's choice of what refines (see the module doc)."""
+    """TorchRef's collection difference refinement of a dark model and its lights against one dark / light pair of
+    data sets, with Moorlight's choice of what refines (see the module doc). lights: [(molecule, alpha, refine)]."""
 
-    def __init__(self, dark_mol, light_mol, alpha, dark_data, light_data, cifs=(), *, d_min=None, refine_dark=False,
-                 refine_light=True, params=("xyz",), refine_alpha=False, subset=None, similarity=1.0,
-                 schedule=(5.0, 3.0, 2.0)):
+    def __init__(self, dark_mol, lights, dark_data, light_data, cifs=(), *, d_min=None, refine_dark=False,
+                 params=("xyz",), refine_alpha=False, subset=None, similarity=1.0, schedule=(5.0, 3.0, 2.0)):
         import torch
+        from torchref.cli._common import load_model
         from torchref.cli.collection_difference_refine import (DEFAULT_TARGET_WEIGHTS, setup_dataset_collection,
-                                                                setup_loss_state, setup_model_collection,
-                                                                setup_scaler)
+                                                                setup_loss_state, setup_scaler)
+        from torchref.model.model_collection import ModelCollection
         from torchref.refinement.targets import TotalADPTarget, TotalGeometryTarget
+        from torchref.refinement.targets.similarity import CoordinateSimilarityTarget
 
         self.t0 = time.time()
         self.schedule = tuple(float(w) for w in schedule)
-        self.mols = {"dark": dark_mol, "light": light_mol}
-        self.refining = [c for c, on in (("dark", refine_dark), ("light", refine_light)) if on]
+        self.comps = ["dark"] + [f"light{i + 1}" for i in range(len(lights))]
+        self.mols = dict(zip(self.comps, [dark_mol] + [m for m, _, _ in lights]))
+        self.refining = (["dark"] if refine_dark else []) + [c for c, (_, _, on) in zip(self.comps[1:], lights) if on]
         if not self.refining and not refine_alpha:
-            raise ValueError("nothing to refine: both components are frozen and alpha is not refined")
+            raise ValueError("nothing to refine: every component is frozen and the fractions are not refined")
         self.types = [t for p in params for t in PARAMS[p]]
         self.refine_alpha = refine_alpha
         self.device = torch.device("cpu")
+        alphas = [float(a) for _, a, _ in lights]
         tmp = []
         try:
-            for m in (dark_mol, light_mol):
+            for m in self.mols.values():
                 fd, p = tempfile.mkstemp(suffix=".pdb", prefix="moorlight_diff_")
                 os.close(fd)
                 m.write(p)
@@ -72,19 +76,30 @@ class DiffRefinement:
                                               column_names_dark=recip.column_names(*dark_data),
                                               column_names_light=recip.column_names(*light_data))
                 res = d_min or min(dc["dark"].d_min, dc["light"].d_min)
-                mc = setup_model_collection(tmp[0], tmp[1], [1.0 - alpha, alpha], list(cifs) or None, res, "cpu")
+                cif = list(cifs) or None
+                mc = ModelCollection([load_model(p, max_res=res, device="cpu", cif=cif) for p in tmp], dark_key="dark")
+                mc.add_dark()
+                mc.add_timepoint("light", fractions=[1.0 - sum(alphas)] + alphas)
                 scaler = setup_scaler(dc, mc, "cpu")
                 tw = dict(DEFAULT_TARGET_WEIGHTS)
                 tw.update({"xray/difference": self.schedule[0], "xray/difference_sd": 0.0, "similarity": similarity})
-                state = setup_loss_state(dc, mc, scaler, tw, "cpu")
-                model_dark, model_light = mc.base_models[0], mc.base_models[1]
+                state = setup_loss_state(dc, mc, scaler, tw, "cpu")        # restraints of the first light
+                self.models = dict(zip(self.comps, mc.base_models))
+                extra = {}
+                for c in self.comps[2:]:                                    # the same for every further light
+                    state.register_target(f"geometry_{c}", TotalGeometryTarget(self.models[c]))
+                    state.register_target(f"adp_{c}", TotalADPTarget(self.models[c]))
+                    state.register_target(f"similarity_{c}", CoordinateSimilarityTarget(
+                        model_dark=self.models["dark"], model_light=self.models[c], alpha=2.0))
+                    extra.update({f"geometry_{c}": 1.0, f"adp_{c}": 1.0, f"similarity_{c}": similarity})
                 if refine_dark:          # the dark against its own data, with its own restraints
-                    state.register_target("geometry_dark", TotalGeometryTarget(model_dark))
-                    state.register_target("adp_dark", TotalADPTarget(model_dark))
-                    state.set_weights({"xray/ml": 1.0, "geometry_dark": 1.0, "adp_dark": 1.0})
-                self.models = {"dark": model_dark, "light": model_light}
+                    state.register_target("geometry_dark", TotalGeometryTarget(self.models["dark"]))
+                    state.register_target("adp_dark", TotalADPTarget(self.models["dark"]))
+                    extra.update({"xray/ml": 1.0, "geometry_dark": 1.0, "adp_dark": 1.0})
+                if extra:
+                    state.set_weights(extra)
                 self.maps = {}
-                self.n_moving = {"dark": 0, "light": 0}
+                self.n_moving = {c: 0 for c in self.comps}
                 for comp, m in self.models.items():
                     lut = {k: i for i, k in enumerate(self.mols[comp].keys)}
                     tr_to_mol = np.array([lut.get(k, -1) for k in _keys_of(m)])
@@ -94,11 +109,11 @@ class DiffRefinement:
                     if comp not in self.refining:
                         m.freeze_all()
                         continue
-                    sel = subset.get(comp) if subset else None
+                    sel = subset.get(self.mols[comp].id) if subset else None
                     want = torch.ones(m.n_atoms, dtype=torch.bool)
                     if sel is not None:
-                        s = set(int(i) for i in sel)
-                        want = torch.tensor([int(j) in s for j in tr_to_mol], dtype=torch.bool)
+                        s_ = set(int(i) for i in sel)
+                        want = torch.tensor([int(j) in s_ for j in tr_to_mol], dtype=torch.bool)
                     self.n_moving[comp] = int(want.sum())
                     for t in m.PARAM_TYPES:
                         if t in self.types:
@@ -120,7 +135,7 @@ class DiffRefinement:
                     refresh()
                 self.dc, self.mc, self.scaler, self.state, self.params = dc, mc, scaler, state, params_
                 self.r0 = self.rfactors(locked=True)
-                self.alpha0 = self.alpha()
+                self.alphas0 = self.alphas()
         finally:
             for p in tmp:
                 try:
@@ -130,16 +145,17 @@ class DiffRefinement:
         self.build_time = time.time() - self.t0
 
     def rfactors(self, locked=False):
+        import contextlib
+
         from torchref.cli.collection_difference_refine import compute_rfactors
 
-        import contextlib
         with (contextlib.nullcontext() if locked else recip._lock):
             rd = compute_rfactors(self.mc.dark_model, self.dc["dark"], self.scaler)
             rl = compute_rfactors(self.mc["light"], self.dc["light"], self.scaler)
         return {"dark": [float(rd[0]), float(rd[1])], "light": [float(rl[0]), float(rl[1])]}
 
-    def alpha(self):
-        return float(self.mc["light"].fractions[1].detach().cpu())
+    def alphas(self):
+        return [float(v) for v in self.mc["light"].fractions[1:].detach().cpu()]
 
     def run(self, cycles=1, nsteps=2, max_iter=100, on_block=None, cancelled=lambda: False):
         from torchref.cli.collection_difference_refine import optimize_lbfgs
@@ -220,40 +236,59 @@ class DiffRefineMixin:
             res = mol.neighbours_of_residues(res, float(radius))
         return [j for j, k in enumerate(mol.keys) if k[:3] in res]
 
-    def _refine_target(self):
-        g = self._grp()
+    def _refine_target(self, group=None, dataset=None, mixture=None):
+        """The group (default: the current one), the light data set (default: the one at its pointer), its reference
+        and the mixed model (default: the group's; another one given becomes the group's, so its calc / residual and
+        phases follow the refinement)."""
+        g = self._grp(group)
+        if mixture not in (None, "", "0", 0):
+            mx = self._mixture(mixture)
+            if self._group_mixture(g) is not mx:
+                g["mixture"] = mx["id"]
+                self._mix_apply()
         mx = self._group_mixture(g)
         if mx is None:
-            raise ValueError("the current group has no mixed model (mixture_new, or its group's mixed model)")
-        dark, light = self.molecules.get(mx["dark"]), self.molecules.get(mx["light"])
-        if dark is None or light is None:
-            raise ValueError(f"{mx['name']}: its dark or light model is closed")
+            raise ValueError(f"group {g['name']} has no mixed model (mixture_new)")
+        mols = [self.molecules.get(mx["dark"])] + [self.molecules.get(c["mol"]) for c in mx["lights"]]
+        if any(m is None for m in mols):
+            raise ValueError(f"{mx['name']}: one of its models is closed")
         ref = self._group_ref(g)
         series = self._series(g)
         if ref is None or not series:
             raise ValueError(f"group {g['name']} needs a reference and a difference map (kinetic_difference_maps)")
-        x = series[self._current(series, g) or 0]
+        if dataset not in (None, ""):
+            d = self._ds(dataset)
+            x = next((m for m in series if m.kin_ds == d["id"]), None)
+            if x is None:
+                raise ValueError(f"{d['name']} has no difference map in group {g['name']}")
+        else:
+            x = series[self._current(series, g) or 0]
         d = self.kin["datasets"][x.kin_ds]
-        return g, mx, dark, light, ref, d, x
+        return g, mx, ref, d, x
 
-    @command("Kinetic: difference-refine the current group's mixed model against the group's data: its reference (dark "
-             "data) and the data set at the series pointer (light data). space 'reciprocal': TorchRef's collection "
-             "difference refinement (difference target, geometry and ADP restraints, dark/light similarity; blocks "
-             "with difference weights 5, 3, 2, scale and solvent refitted after each), in the background; "
-             "kinetic_refine_accept / kinetic_refine_reject afterwards. space 'real': the light fitted to the observed "
-             "difference map of that data set (live; accept / reject as any refinement). params: xyz, b, occupancy "
-             "(b and occupancy reciprocal only); alpha=true refines the light fraction (reciprocal only). subset: "
+    @command("Kinetic: difference-refine a mixed model against a group's data: the group's reference (dark data) and "
+             "one of its data sets (light data). group: default the current group; dataset: default the one at its "
+             "pointer; mixture: default the group's mixed model (another one becomes the group's). space "
+             "'reciprocal': TorchRef's collection difference refinement of the dark and all lights at their "
+             "fractions (difference target, geometry and ADP restraints and dark/light similarity for every light; "
+             "blocks with difference weights 5, 3, 2, scale and solvent refitted after each), in the background; "
+             "kinetic_refine_accept / kinetic_refine_reject afterwards. space 'real': one light (the only unfrozen "
+             "one) fitted to the observed difference map of that data set (live). params: xyz, b, occupancy (b and "
+             "occupancy reciprocal only); alpha=true refines the lights' fractions (reciprocal only). subset: "
              "labelled (the labelled atoms), residues (their residues), near (residues within radius Å of them) or "
-             "all. The mixed model's frozen components (mixture_set freeze) do not change; by default the dark is "
-             "frozen.",
+             "all. Frozen components (mixture_set freeze_dark / freeze_light) do not change; by default the dark "
+             "is frozen.",
              {"space": ("string", "reciprocal (default) or real"),
-              "params": ("array", "xyz, b, occupancy (default [xyz])"), "alpha": ("boolean", "refine alpha"),
+              "params": ("array", "xyz, b, occupancy (default [xyz])"), "alpha": ("boolean", "refine the fractions"),
               "subset": ("string", "labelled, residues (default), near or all"),
               "radius": ("number", "Å for subset near (default 5)"),
               "cycles": ("integer", "macro-cycles of the weight schedule (default 1)"),
+              "group": ("string", "id or name (default: the current group)"),
+              "dataset": ("string", "a data set of that group (default: the one at its pointer)"),
+              "mixture": ("string", "mixed model id or name (default: the group's)"),
               "wait": ("boolean", "return when done (reciprocal)")})
     def kinetic_refine(self, space="reciprocal", params=None, alpha=False, subset="residues", radius=5.0, cycles=1,
-                       wait=False):
+                       group=None, dataset=None, mixture=None, wait=False):
         if self._drf and self._drf.get("thread") and self._drf["thread"].is_alive():
             raise ValueError("a difference refinement is running (kinetic_refine_cancel)")
         if self.kin.get("refine") and self.kin["refine"].get("pending"):
@@ -265,52 +300,56 @@ class DiffRefineMixin:
                 raise ValueError(f"params are {', '.join(PARAMS)}")
         if subset not in SUBSETS:
             raise ValueError(f"subset is one of {', '.join(SUBSETS)}")
-        g, mx, dark, light, ref, d, x = self._refine_target()
-        frozen = mx.setdefault("frozen", {"dark": True, "light": False})
-        refine_dark, refine_light = not frozen.get("dark", True), not frozen.get("light", False)
-        info = {"space": space, "group": g["name"], "mixture": mx["name"], "dark_data": ref["name"],
-                "light_data": d["name"], "params": params, "alpha_refined": bool(alpha), "subset": subset,
-                "components": [c for c, on in (("dark", refine_dark), ("light", refine_light)) if on]}
+        g, mx, ref, d, x = self._refine_target(group, dataset, mixture)
+        dark = self.molecules[mx["dark"]]
+        lights = [(self.molecules[c["mol"]], c["alpha"], not c.get("frozen")) for c in mx["lights"]]
+        refine_dark = not mx.get("frozen_dark", True)
+        names = ["dark"] if refine_dark else []
+        names += [m.name for m, _, on in lights if on]
+        info = {"space": space, "group": g["name"], "group_id": g["id"], "dataset": d["id"], "mixture": mx["name"],
+                "mixture_id": mx["id"], "dark_data": ref["name"], "light_data": d["name"], "params": params,
+                "alpha_refined": bool(alpha), "subset": subset, "components": names}
         if space == "real":
-            return self._refine_real(mx, dark, light, d, x, subset, radius, info, refine_dark)
+            return self._refine_real(mx, dark, lights, d, x, subset, radius, info, refine_dark)
         if space != "reciprocal":
             raise ValueError("space is reciprocal or real")
         subsets = {}
-        for comp, mol, on in (("dark", dark, refine_dark), ("light", light, refine_light)):
+        for mol, on in [(dark, refine_dark)] + [(m, on) for m, _, on in lights]:
             if on:
-                subsets[comp] = self._subset(mol, subset, radius)
+                subsets[mol.id] = self._subset(mol, subset, radius)
         st = self.kin["refine"] = {**info, "running": True, "pending": False, "block": 0, "blocks": 3 * int(cycles),
                                    "message": "setting up TorchRef's difference refinement…", "r0": None, "r": None,
-                                   "alpha0": mx["alpha"], "alpha": mx["alpha"], "started": time.time()}
-        self._drf = {"cancel": False, "mols": [m for c, m in (("dark", dark), ("light", light)) if c in info["components"]],
-                     "mx": mx["id"]}
-        for m in self._drf["mols"]:
+                                   "alphas0": [c["alpha"] for c in mx["lights"]], "alphas": [c["alpha"] for c in mx["lights"]],
+                                   "started": time.time()}
+        moving = [dark] if refine_dark else []
+        moving += [m for m, _, on in lights if on]
+        self._drf = {"cancel": False, "mols": moving, "mx": mx["id"]}
+        for m in moving:
             m.checkpoint()                           # reject = undo
         self.push_kinetic()
 
         def work():
             try:
-                job = DiffRefinement(dark, light, mx["alpha"], (ref["path"], ref["columns"]), (d["path"], d["columns"]),
+                job = DiffRefinement(dark, lights, (ref["path"], ref["columns"]), (d["path"], d["columns"]),
                                      list(self.cif_paths), d_min=self.kin["d_min"], refine_dark=refine_dark,
-                                     refine_light=refine_light, params=params, refine_alpha=bool(alpha),
-                                     subset=subsets)
+                                     params=params, refine_alpha=bool(alpha), subset=subsets)
                 self._drf["job"] = job
                 st["r0"] = job.r0
-                st["moving"] = job.n_moving
-                st["message"] = (f"refining {', '.join(f'{n} atoms of the {c}' for c, n in job.n_moving.items() if n)}"
-                                 f"{' and alpha' if alpha else ''} (set up in {job.build_time:.0f} s)")
+                st["moving"] = {job.mols[c].name: n for c, n in job.n_moving.items() if n}
+                st["message"] = (f"refining {', '.join(f'{n} atoms of {name}' for name, n in st['moving'].items())}"
+                                 f"{' and the fractions' if alpha else ''} (set up in {job.build_time:.0f} s)")
                 self.push_kinetic()
 
                 def block(k, n):
                     st["block"], st["blocks"] = k, n
                     st["r"] = job.rfactors()
-                    st["alpha"] = job.alpha()
+                    st["alphas"] = job.alphas()
                     with self.lock:
-                        for c in info["components"]:
-                            st.setdefault("shift", {})[c] = job.apply(c)
+                        for c in job.refining:
+                            st.setdefault("shift", {})[job.mols[c].name] = job.apply(c)
                             self.push_model(job.mols[c])
                     st["message"] = (f"block {k}/{n}: R light {st['r']['light'][0]:.4f} / free {st['r']['light'][1]:.4f}"
-                                     + (f", α {100 * st['alpha']:.2f} %" if alpha else ""))
+                                     + (f", α {', '.join(f'{100 * a:.2f}' for a in st['alphas'])} %" if alpha else ""))
                     self.push_kinetic()
 
                 job.run(cycles=int(cycles), on_block=block, cancelled=lambda: self._drf["cancel"])
@@ -318,7 +357,8 @@ class DiffRefineMixin:
                 r0, r = st["r0"], st["r"] or st["r0"]
                 st["message"] = (f"done in {time.time() - st['started']:.0f} s: R light {r0['light'][0]:.4f} → "
                                  f"{r['light'][0]:.4f}, free {r0['light'][1]:.4f} → {r['light'][1]:.4f}"
-                                 + (f", α {100 * st['alpha0']:.2f} → {100 * st['alpha']:.2f} %" if alpha else "")
+                                 + (f", α {', '.join(f'{100 * a:.2f}' for a in st['alphas0'])} → "
+                                    f"{', '.join(f'{100 * a:.2f}' for a in st['alphas'])} %" if alpha else "")
                                  + "; accept or reject")
             except Exception as e:
                 st["message"] = f"failed: {type(e).__name__}: {e}"
@@ -341,12 +381,15 @@ class DiffRefineMixin:
                 self.lock.acquire()
         return dict(st)
 
-    def _refine_real(self, mx, dark, light, d, x, subset, radius, info, refine_dark):
+    def _refine_real(self, mx, dark, lights, d, x, subset, radius, info, refine_dark):
         from .maps import XMap
         from .rsr import RSRJob
 
-        if mx.get("frozen", {}).get("light", False):
-            raise ValueError("real space refines the light: it is frozen")
+        free = [m for m, _, on in lights if on]
+        if len(free) != 1:
+            raise ValueError("real space refines one light: freeze all lights but one (❄)" if free
+                             else "real space refines a light: they are all frozen")
+        light = free[0]
         path = x.path
         col = "dF" + ("*" + x.f.split("*", 1)[1] if x.f and "*" in x.f else "")
         obs = XMap.from_mtz(gemmi.read_mtz_file(path), col, "PHDELWT", "diff", f"observed {d['name']}", "refine",
@@ -380,7 +423,8 @@ class DiffRefineMixin:
             r = self.accept_refinement()
         else:
             if st.get("alpha_refined") and self._drf and self._drf.get("mx") in self.mixtures:
-                self.mixtures[self._drf["mx"]]["alpha"] = float(st["alpha"])
+                for c, a in zip(self.mixtures[self._drf["mx"]]["lights"], st.get("alphas") or []):
+                    c["alpha"] = float(a)
                 self.push_mixtures()
             r = st["message"]
         self.kin["refine"] = {**st, "pending": False, "message": "accepted: " + st["message"].replace("; accept or reject", "")}
@@ -412,12 +456,30 @@ class DiffRefineMixin:
             self._drf["cancel"] = True
         return "ok"
 
-    @command("Kinetic: show the current group's residual maps (observed minus its mixed model's calculated difference) "
-             "at the series pointer, or back to the observed (residual=false).",
-             {"residual": ("boolean", "default true")}, view_only=True)
-    def kinetic_residual(self, residual=True):
-        self.kinetic_series_view("residual" if residual else "observed")
-        series = self._series()
+    @command("Kinetic: show a group's residual map (observed minus its mixed model's calculated difference) for one of "
+             "its data sets, or back to the observed (residual=false).",
+             {"residual": ("boolean", "default true"), "group": ("string", "id or name (default: the current group)"),
+              "dataset": ("string", "data set of that group (default: the one at its pointer)")}, view_only=True)
+    def kinetic_residual(self, residual=True, group=None, dataset=None):
+        return self.kinetic_view_show("residual" if residual else "observed", group=group, dataset=dataset)
+
+    @command("Kinetic: set what a group's maps show (observed, calc or residual) and show the map of one of its data "
+             "sets alone (default: the one at its pointer).",
+             {"view": ("string", "observed | calc | residual"), "group": ("string", "id or name (default: current)"),
+              "dataset": ("string", "data set of that group")}, view_only=True)
+    def kinetic_view_show(self, view, group=None, dataset=None):
+        g = self._grp(group)
+        self.kinetic_series_view(view, group=str(g["id"]))
+        series = self._series(g)
         if series:
-            self.kinetic_series(index=self._current(series) or 0)
-        return {"view": "residual" if residual else "observed"}
+            if dataset not in (None, ""):
+                d = self._ds(dataset)
+                x = next((m for m in series if m.kin_ds == d["id"]), series[0])
+            else:
+                x = series[self._current(series, g) or 0]
+            with self.lock:
+                self._show_only(x)
+                self._apply_level()
+            self.push_maps()
+        self.push_kinetic()
+        return {"view": view, "group": g["name"]}

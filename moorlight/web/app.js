@@ -652,11 +652,12 @@ function setMaps(list, refinementMap) {
       info.level_sigma = m.info.level_sigma;
     }
     m.info = info;
-    if (changed) {
+    if (changed && !newValues) {
       m.lastCenter = null;
       for (const ch of [...m.obj.children]) { m.obj.remove(ch); ch.geometry.dispose(); }   // no stale contour at the old level
       redraw();
-    } else if (newValues) m.lastCenter = null;      // contoured again; the old lines stay until the new ones replace them
+    } else if (changed || newValues) m.lastCenter = null;   // new values (a morph frame, a re-phased map: their level
+    // in map rms moves with them): contoured again, and the old lines stay until the new ones replace them
   }
   for (const [id, m] of S.maps) if (!seen.has(id)) {
     for (const ch of m.obj.children) ch.geometry.dispose();
@@ -1952,7 +1953,7 @@ const curMix = () => (S.mixtures || []).find((x) => x.current) ?? null;
 function setMixtures(m) {
   S.mixtures = m.mixtures || [];
   renderMolList();
-  if (KIN.st) renderMixture();
+  if (KIN.st) { renderMixture(); renderRefine(); }
 }
 function mixItem(mx, owner, open = false, foldable = false) {
   const wrap = document.createElement("div");
@@ -1963,20 +1964,16 @@ function mixItem(mx, owner, open = false, foldable = false) {
   div.innerHTML = (foldable ? `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Fold" : "Unfold"} its models">${open ? "▾" : "▸"}</button>` : "") +
     `<input type="checkbox" ${dark?.group.visible && light?.group.visible ? "checked" : ""}>` +
     `<span class="swatch mix-swatch">M</span><span class="name"></span>` +
-    (open ? "" : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
-    `<label class="mix-alpha">α <input type="number" step="0.5" min="0.1" max="100"> %</label>` +
+    (open ? `<span class="mix-parts"></span>` : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
     `<button type="button" title="Write it as one model with alternative conformers (where the light differs: the dark's at occupancy × (1 − α), the light's at × α) and open it">PDB</button>` +
     `<button type="button" title="Close the mixed model (its models stay)">×</button>`;
-  const [cb, a] = div.querySelectorAll("input");
-  cb.title = "show / hide its dark and light";
+  const [cb] = div.querySelectorAll("input");
+  cb.title = "show / hide its dark and lights";
   const nm = div.querySelector(".name");
   nm.textContent = `M${mx.id}: ${mx.name}`;
   nm.title = (mx.current ? "the current mixed model: D / L on model rows and the Kinetic tab use it"
     : "click: make it the current mixed model (D / L on model rows, the Kinetic tab)") +
     ` · dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
-  a.value = +(100 * mx.alpha).toFixed(3);
-  a.setAttribute("aria-label", `Light fraction of ${mx.name} (%)`);
-  a.title = "light fraction α: F_mix = F_dark + α·(F_light − F_dark)";
   const M = String(mx.id);
   nm.onclick = () => { if (!mx.current) cmd("mixture_set", { mixture: M, current: true }).catch(() => {}); };
   const fb = foldable ? div.querySelector(".kin-exp") : null;
@@ -1987,13 +1984,13 @@ function mixItem(mx, owner, open = false, foldable = false) {
     renderMolList();
     cmd("mixture_set", { mixture: M, visible: cb.checked }).catch(() => {});
   };
-  a.onchange = () => { const v = +a.value; if (v > 0 && v <= 100) mixCmd("mixture_set", { mixture: M, alpha: v / 100 }); };
+  if (open) div.querySelector(".mix-parts").textContent = `Σα ${+(100 * (mx.alpha || 0)).toFixed(3)} %`;
   if (!open) {                    // the components, listed: dark and light by model number
     const md = div.querySelector(".mix-d"), ml = div.querySelector(".mix-l");
     md.textContent = `dark ${mx.dark ?? "–"}`;
-    ml.textContent = `light ${mx.light ?? "–"}`;
+    ml.textContent = (mx.lights || []).map((c) => `light ${c.mol} (${+(100 * c.alpha).toFixed(3)} %)`).join(" · ");
     md.title = mx.dark_name ?? "closed";
-    ml.title = mx.light_name ?? "closed";
+    ml.title = (mx.lights || []).map((c) => c.name ?? "closed").join(", ");
   }
   div.querySelector("button[title^='Write it']").onclick = () => mixCmd("mixture_write", { mixture: M, load: true });
   div.querySelector("button[title^='Close the mixed']").onclick = () => cmd("mixture_close", { mixture: M }).catch(() => {});
@@ -2001,11 +1998,12 @@ function mixItem(mx, owner, open = false, foldable = false) {
   if (open) {
     const comps = document.createElement("div");
     comps.className = "mix-comps";
-    for (const [role, id] of [["dark", mx.dark], ["light", mx.light]]) {
+    const parts = [["dark", mx.dark, null]].concat((mx.lights || []).map((c, i) => [`light ${i + 1}`, c.mol, c]));
+    for (const [role, id, c] of parts) {
       const m = S.mols.get(id);
       if (m) {
         const row = molItem(id, m, role);
-        const frozen = !!mx.frozen?.[role];
+        const frozen = c ? !!c.frozen : !!mx.frozen?.dark;
         const fz = document.createElement("button");
         fz.type = "button";
         fz.className = "mix-freeze" + (frozen ? " on" : "");
@@ -2013,14 +2011,34 @@ function mixItem(mx, owner, open = false, foldable = false) {
         fz.setAttribute("aria-pressed", String(frozen));
         fz.title = frozen ? `frozen: difference refinement leaves the ${role} as it is (click: refine it)`
           : `refined by difference refinement (click: freeze the ${role})`;
-        fz.onclick = () => cmd("mixture_set", { mixture: M, [role === "dark" ? "freeze_dark" : "freeze_light"]: !frozen }).catch(() => {});
+        fz.onclick = () => cmd("mixture_set", c ? { mixture: M, component: id, freeze_light: !frozen } : { mixture: M, freeze_dark: !frozen }).catch(() => {});
         row.insertBefore(fz, row.children[1]);
+        if (c) {                     // a light: its own fraction, and ⊖ to drop it from the mixed model
+          const al = document.createElement("label");
+          al.className = "mix-alpha";
+          al.innerHTML = `α <input type="number" step="0.5" min="0.1" max="100"> %`;
+          const inp = al.querySelector("input");
+          inp.value = +(100 * c.alpha).toFixed(3);
+          inp.title = "its fraction α: F_mix = F_dark + Σ αᵢ·(F_lightᵢ − F_dark)";
+          inp.setAttribute("aria-label", `Fraction of ${role} (%)`);
+          inp.onchange = () => { const v = +inp.value; if (v > 0 && v <= 100) mixCmd("mixture_set", { mixture: M, component: id, alpha: v / 100 }); };
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "mix-remove";
+          rm.textContent = "⊖";
+          rm.title = "drop this light from the mixed model (the model stays)";
+          rm.disabled = (mx.lights || []).length < 2;
+          rm.onclick = () => mixCmd("mixture_set", { mixture: M, remove_light: id });
+          const anchor = row.querySelector(".abs");
+          row.insertBefore(al, anchor);
+          row.insertBefore(rm, anchor);
+        }
         comps.appendChild(row);
         continue;
       }
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<span class="role-label">${role}</span><span class="hint" style="flex:1">model closed: ${role === "dark" ? "D" : "L"} on another model</span>`;
+      d.innerHTML = `<span class="role-label">${role}</span><span class="hint" style="flex:1">model closed: ${role === "dark" ? "D on another model" : "⊖ drops it"}</span>`;
       comps.appendChild(d);
     }
     wrap.appendChild(comps);
@@ -2044,8 +2062,8 @@ function molItem(id, mol, label = null) {
   const div = document.createElement("div");
   div.className = "item" + (id === S.activeMol ? " active-mol" : "");
   const sw = `#${carbonColor(id).toString(16).padStart(6, "0")}`;
-  const mix = curMix(), darkId = mix ? mix.dark : S.rsrSettings?.dark_model, lightId = mix?.light;
-  const isDark = darkId === id, isLight = lightId === id;
+  const mix = curMix(), darkId = mix ? mix.dark : S.rsrSettings?.dark_model;
+  const isDark = darkId === id, isLight = !!mix?.lights?.some((c) => c.mol === id);
   div.innerHTML = (label ? `<span class="role-label">${label}</span>` : "") +
     `<input type="checkbox" ${mol.group.visible ? "checked" : ""}>` +
     `<span class="swatch" style="background:${sw}"></span><span class="name"></span>` +
@@ -2061,7 +2079,7 @@ function molItem(id, mol, label = null) {
   const dk = div.querySelector("[data-role=dark]"), lt = div.querySelector("[data-role=light]");
   dk.title = isDark ? "the dark state: reference of difference refinement" + (mix ? " and the mixed model's dark" : "; click to stop using it")
     : "make this the dark state: reference of difference refinement" + (mix ? " and the mixed model's dark" : "");
-  lt.title = isLight ? "the mixed model's light; click to turn the mixed model off" : "make this the mixed model's light (Kinetic tab)";
+  lt.title = isLight ? "a light of the current mixed model (⊖ on its row there drops it)" : "add this as a further light of the current mixed model (its own fraction)";
   dk.onclick = () => setDarkModel(id);
   lt.onclick = () => setLightModel(id);
   const [cb, hcb] = div.querySelectorAll("input");
@@ -2092,7 +2110,7 @@ async function setDarkModel(id) {
   try {
     if (mix) {
       if (mix.dark === id) { status(`${mix.name} needs a dark state: D on another model, or close it (× on its row)`); return; }
-      if (mix.light === id) { status(`${modelName(id)} is the light of ${mix.name}: L on another model first`); return; }
+      if (mix.lights?.some((c) => c.mol === id)) { status(`${modelName(id)} is a light of ${mix.name}: ⊖ it first`); return; }
       await cmd("mixture_set", { dark: id });
     } else if (S.rsrSettings?.dark_model === id) {
       await cmd("set_refinement_options", { dark_model: 0 });
@@ -2107,10 +2125,10 @@ async function setDarkModel(id) {
 async function setLightModel(id) {
   const mix = curMix();
   try {
-    if (mix?.light === id) { status(`${modelName(id)} is the light of ${mix.name} (× on its row closes the mixed model)`); return; }
+    if (mix?.lights?.some((c) => c.mol === id)) { status(`${modelName(id)} is a light of ${mix.name} already (⊖ on its row drops it)`); return; }
     if ((mix ? mix.dark : S.rsrSettings?.dark_model) === id) { status(`${modelName(id)} is the dark state: D on another model first`); return; }
-    const r = await cmd(mix ? "mixture_set" : "mixture_new", { light: id });
-    status(`${modelName(id)}: the light of ${r.name}, with ${modelName(r.dark)} as dark, α ${+(100 * r.alpha).toFixed(3)} %`);
+    const r = await cmd(mix ? "mixture_set" : "mixture_new", mix ? { add_light: id } : { light: id });
+    status(`${modelName(id)}: a light of ${r.name} (${r.lights.length} light${r.lights.length > 1 ? "s" : ""}, α ${r.lights.map((c) => +(100 * c.alpha).toFixed(3)).join(" + ")} %)`);
   } catch (e) { /* cmd shows the error */ }
 }
 
@@ -3171,43 +3189,77 @@ function renderMixture() {
   $("#kin-mix-new").textContent = mix ? "New light copy" : "New mixed model";
   $("#kin-mix-phases").disabled = !mix;
   $("#kin-mix-dark-phases").disabled = !mix?.phases;
-  $("#kin-fcalc").disabled = !mix;
   $("#kin-mix-off").disabled = !mix;
   const view = mix?.view || "observed";
-  document.querySelectorAll("#kin-view button").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.view === view));
-    b.disabled = !mix && b.dataset.view !== "observed";
-  });
-  $("#kin-mix-sum").textContent = mix ? `M${mix.id} · α ${+(100 * mix.alpha).toFixed(3)} % · phases: ` +
+  $("#kin-mix-sum").textContent = mix ? `M${mix.id} · ${(mix.lights || []).length} light${(mix.lights || []).length > 1 ? "s" : ""}, ` +
+    `α ${(mix.lights || []).map((c) => +(100 * c.alpha).toFixed(3)).join(" + ")} % · phases: ` +
     (mix.phases ? `mixed model${mix.updated ? ` (${mix.updated})` : ""}` : "phase model") + (view !== "observed" ? ` · ${view}` : "") : "";
   $("#kin-mix-note").textContent = mix?.note || "";
 }
-// Refine: the current group's mixed model against the group's data (its reference and the data set at the pointer)
-const REF = { space: "reciprocal" };
+// Refine: a mixed model against a group's data (its reference and one of its data sets); group, data set and mixed
+// model are chosen here (defaults: the current group, the data set at its pointer, the group's mixed model). The
+// Observed / Calc / Residual views and the Fcalc map act on the same group and data set.
+const REF = { space: "reciprocal", group: "", ds: "" };
 try { Object.assign(REF, JSON.parse(localStorage.getItem("moorlight.kinRefine") || "{}")); } catch {}
 function saveRef() { try { localStorage.setItem("moorlight.kinRefine", JSON.stringify(REF)); } catch {} }
+function refGroup() {
+  const gs = KIN.st?.groups || [];
+  return gs.find((x) => String(x.id) === String(REF.group)) || gs.find((x) => x.current) || null;
+}
+function refArgs() {
+  const g = refGroup();
+  return { ...(g ? { group: String(g.id) } : {}), ...(REF.ds ? { dataset: String(REF.ds) } : {}) };
+}
 function renderRefine() {
   const st = KIN.st;
   if (!st) return;
-  const r = st.refine, mix = st.mix;
-  const g = (st.groups || []).find((x) => x.current);
-  const cur = st.index != null ? st.series[st.index] : null;
-  $("#kin-ref-data").textContent = !mix ? "needs a mixed model for this group"
-    : !g?.reference_name || !cur ? "needs the group's difference maps"
-    : `${mix.name} against ${g.name}: ${g.reference_name} (dark) · ${cur.name} (light, at the pointer) · ` +
-      `${["dark", "light"].filter((c) => !mix.frozen?.[c]).join(" + ") || "nothing"} refined (❄ freezes)`;
+  const r = st.refine, gs = st.groups || [];
+  const g = refGroup();
+  const gsel = $("#kin-ref-group");
+  if (document.activeElement !== gsel) {
+    const cur = gs.find((x) => x.current);
+    gsel.innerHTML = `<option value="">the current group${cur ? ` (${escHtml(cur.name)})` : ""}</option>` +
+      gs.map((x) => `<option value="${x.id}">${escHtml(x.name)}</option>`).join("");
+    gsel.value = gs.some((x) => String(x.id) === String(REF.group)) ? String(REF.group) : "";
+  }
+  const dss = g ? st.datasets.filter((d) => d.group === g.id && !d.reference && d.map != null) : [];
+  const dsel = $("#kin-ref-ds");
+  if (document.activeElement !== dsel) {
+    dsel.innerHTML = `<option value="">at the group's pointer</option>` +
+      dss.map((d) => `<option value="${d.id}">${escHtml(d.name)}${d.delay_text ? ` · ${escHtml(d.delay_text)}` : ""}</option>`).join("");
+    dsel.value = dss.some((d) => String(d.id) === String(REF.ds)) ? String(REF.ds) : "";
+  }
+  const cm = curMix();
+  const eff = (g && (S.mixtures || []).find((x) => x.id === g.mixture)) || cm;      // the group's mixed model
+  const msel = $("#kin-ref-mix");
+  if (document.activeElement !== msel) {
+    msel.innerHTML = `<option value="0">the current mixed model${cm ? ` (M${cm.id}: ${escHtml(cm.name)})` : " (none)"}</option>` +
+      (S.mixtures || []).map((x) => `<option value="${x.id}">M${x.id}: ${escHtml(x.name)}</option>`).join("");
+    msel.value = String(g?.mixture ?? 0);
+  }
+  msel.disabled = !g;
+  const dsName = dss.find((d) => String(d.id) === String(REF.ds))?.name;
+  const ptr = g?.current && st.index != null ? st.series[st.index]?.name : null;
+  const refined = eff ? [eff.frozen?.dark ? null : "dark"].concat((eff.lights || []).map((c, i) => (c.frozen ? null : `light ${i + 1}`))).filter(Boolean) : [];
+  $("#kin-ref-data").textContent = !eff ? "needs a mixed model"
+    : !g?.reference_name || !dss.length ? `needs the difference maps of ${g ? g.name : "a group"}`
+    : `${eff.name} against ${g.name}: ${g.reference_name} (dark) · ${dsName || ptr || "the data set at its pointer"} (light) · ` +
+      `${refined.join(" + ") || "nothing"} refined (❄ freezes)`;
   document.querySelectorAll("#kin-ref-space button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.space === REF.space)));
   const real = REF.space === "real";
   for (const id of ["#kin-ref-b", "#kin-ref-occ", "#kin-ref-alpha"]) $(id).disabled = real;
   const running = !!r?.running, pending = !!r?.pending;
-  $("#kin-ref-run").disabled = running || pending || !mix || !cur;
+  $("#kin-ref-run").disabled = running || pending || !eff || !dss.length;
   $("#kin-ref-accept").disabled = !pending || running;
   $("#kin-ref-reject").disabled = !pending || running;
   $("#kin-ref-stop").disabled = !running;
   $("#kin-ref-radius").disabled = $("#kin-ref-subset").value !== "near";
-  const resid = mix?.view === "residual";
-  $("#kin-ref-residual").setAttribute("aria-pressed", String(resid));
-  $("#kin-ref-residual").disabled = !mix;
+  const view = g?.mix_view || "observed";
+  document.querySelectorAll("#kin-view button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    b.disabled = (!eff && b.dataset.view !== "observed") || !dss.length;
+  });
+  $("#kin-fcalc").disabled = !eff || !dss.length;
   $("#kin-ref-sum").textContent = r ? (running ? `running ${r.block || 0}/${r.blocks || "?"}` : pending ? "to accept or reject" : "") : "";
   $("#kin-ref-msg").textContent = r?.message || "";
 }
@@ -3821,22 +3873,24 @@ $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
 $("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.target.value });
 document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
 $("#kin-ref-subset").onchange = () => renderRefine();
+$("#kin-ref-group").onchange = (e) => { REF.group = e.target.value; REF.ds = ""; saveRef(); renderRefine(); };
+$("#kin-ref-ds").onchange = (e) => { REF.ds = e.target.value; saveRef(); renderRefine(); };
+$("#kin-ref-mix").onchange = (e) => { const g = refGroup(); if (g) mixCmd("kinetic_group_set", { group: String(g.id), mixture: e.target.value }); };
 $("#kin-ref-run").onclick = () => {
   const params = [["xyz", "#kin-ref-xyz"], ["b", "#kin-ref-b"], ["occupancy", "#kin-ref-occ"]].filter(([, id]) => $(id).checked && !$(id).disabled).map(([p]) => p);
   if (!params.length && !$("#kin-ref-alpha").checked) { status("Refine: tick xyz, B, occupancy or α"); return; }
   mixCmd("kinetic_refine", { space: REF.space, params: params.length ? params : ["xyz"], alpha: $("#kin-ref-alpha").checked && REF.space !== "real",
-    subset: $("#kin-ref-subset").value, radius: +$("#kin-ref-radius").value || 5 }, "Setting up the difference refinement…");
+    subset: $("#kin-ref-subset").value, radius: +$("#kin-ref-radius").value || 5, ...refArgs() }, "Setting up the difference refinement…");
 };
 $("#kin-ref-accept").onclick = () => mixCmd("kinetic_refine_accept", {});
 $("#kin-ref-reject").onclick = () => mixCmd("kinetic_refine_reject", {});
 $("#kin-ref-stop").onclick = () => mixCmd("kinetic_refine_cancel", {});
-$("#kin-ref-residual").onclick = () => mixCmd("kinetic_residual", { residual: KIN.st?.mix?.view !== "residual" });
 $("#kin-group-new").onclick = () => mixCmd("kinetic_group_new", { name: `group ${(KIN.st?.groups || []).length + 1}` });
 $("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
 $("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
 $("#kin-mix-off").onclick = () => mixCmd("kinetic_mixture_off", {});
-$("#kin-fcalc").onclick = () => mixCmd("kinetic_fcalc_map", {});
-document.querySelectorAll("#kin-view button").forEach((b) => b.addEventListener("click", () => mixCmd("kinetic_series_view", { view: b.dataset.view })));
+$("#kin-fcalc").onclick = () => mixCmd("kinetic_fcalc_map", refArgs());
+document.querySelectorAll("#kin-view button").forEach((b) => b.addEventListener("click", () => mixCmd("kinetic_view_show", { view: b.dataset.view, ...refArgs() })));
 $("#kin-src").onchange = async (e) => { await cmd("kinetic_options", { trace_source: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
 $("#kin-model").onchange = (e) => e.target.value && cmd("kinetic_options", { phase_model: +e.target.value });
 $("#kin-weight").onchange = (e) => cmd("kinetic_options", { weight: e.target.value });

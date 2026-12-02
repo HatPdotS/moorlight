@@ -2,6 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
+- **Mixed models with several lights**, each with its own fraction, ❄ and ⊖ (`mixture_set new_light / add_light /
+  remove_light / component`); New light copy adds a further light, L adds a model as a light; PDB writes all of them
+  as altlocs; refinement refines all lights together (TorchRef ModelCollection over the dark and the lights).
+- Refine chooses its group, data set and mixed model; Observed / Calc / Residual and the Fcalc map moved there and act
+  on that group and data set (`kinetic_view_show`).
+- Fix: morph frames no longer flicker (a frame's new values changed the level in map rms, which dropped the old
+  contour before the new one was drawn).
 - Kinetic tab: every section is a foldable block (remembered per browser); the Delay series block has a group
   picker.
 - **Difference refinement of a mixed model** (Kinetic tab, Refine): against the current group's reference and the
