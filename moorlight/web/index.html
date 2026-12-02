@@ -83,6 +83,7 @@
       <div class="rpanel" id="rp-figure" role="tabpanel" aria-labelledby="tab-figure" hidden>
         <div class="rgroup"><div class="rg-btns">
           <button data-tool="distance" data-q="distance" data-label="Distance" title="Measure distance: click two atoms">Distance</button>
+          <button id="btn-clear-labels" class="btn-clear-labels" data-q="btn-clear-labels" data-label="Clear labels" data-key="L" title="Remove every atom label, the labelled-atom selection and distance lines">Clear labels</button>
         </div><div class="rg-cap">Measure</div></div>
         <div class="rgroup"><div class="rg-btns">
           <button id="btn-preview" data-q="btn-preview" data-label="Preview" aria-pressed="false" title="Figure preview: the view as the figure will look (maps stay mesh here)">Preview</button>
@@ -152,7 +153,8 @@
           <button id="btn-zone" title="Draw only residues within the radius of the clicked (labelled) atoms">Show only near</button>
           <input id="zone-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="radius (Å)"> Å
           <button id="btn-zone-clear" title="Draw all residues again">Show all</button>
-          <button id="btn-hbonds" title="Draw the hydrogen bonds (N/O within 3.3 Å) of the residues of the clicked atoms">H-bonds</button></div>
+          <button id="btn-hbonds" title="Draw the hydrogen bonds (N/O within 3.3 Å) of the residues of the clicked atoms">H-bonds</button>
+          <button class="btn-clear-labels" title="Remove every atom label, the labelled-atom selection and distance lines (L)">Clear labels</button></div>
         <h3 class="h3-row">Maps <span class="hint">scroll wheel: the only map shown, else the ● map</span>
           <button id="btn-maps-hide" title="Hide every map (they stay loaded)">Hide all</button></h3>
         <div id="map-list"></div>
@@ -251,6 +253,7 @@
             to <input id="svd-tmax" placeholder="to (all)" style="width:84px" spellcheck="false"></div>
           <div class="row"><label title="only the density near the atoms you labelled by clicking (whole cell otherwise)"><input type="checkbox" id="svd-region"> only around the labelled atoms</label>
             r <input id="svd-radius" type="number" value="2" step="0.5" min="0.5" style="width:48px"> Å</div>
+          <div class="row"><span class="hint" id="svd-nlab" style="flex:1"></span><button class="btn-clear-labels" title="Remove every atom label and the labelled-atom selection">Clear labels</button></div>
           <div class="row"><button id="svd-run">Run SVD</button><span id="svd-msg" class="hint" style="flex:1"></span></div>
           <div id="svd-sum" class="hint"></div>
           <h3 class="svd-out hidden">Singular values</h3>

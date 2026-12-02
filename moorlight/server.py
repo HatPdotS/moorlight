@@ -131,16 +131,23 @@ class App:
         return web.Response(body=body, content_type="application/octet-stream")
 
     async def morph(self, request):
-        """Contours between two maps (Kinetic tab's delay series player): a, b map ids, t fraction, x y z r."""
+        """Contours of a weighted sum of maps (Kinetic tab's morph): maps=a,b[,c,d] and w=weights (or a, b, t for a
+        linear blend), around x y z within r."""
         from .maps import morph_mesh
         q = request.query
-        a, b = self.s.maps.get(int(q["a"])), self.s.maps.get(int(q["b"]))
-        if a is None or b is None:
+        if "maps" in q:
+            ids = [int(v) for v in q["maps"].split(",")]
+            weights = [float(v) for v in q["w"].split(",")]
+        else:
+            t = float(q.get("t", 0.5))
+            ids, weights = [int(q["a"]), int(q["b"])], [1 - t, t]
+        maps = [self.s.maps.get(i) for i in ids]
+        if any(x is None for x in maps) or len(maps) != len(weights):
             raise web.HTTPNotFound()
         center = [float(q["x"]), float(q["y"]), float(q["z"])]
-        radius = float(q.get("r", a.radius))
-        meshes, level = await asyncio.to_thread(morph_mesh, a, b, float(q.get("t", 0.5)), center, radius)
-        body = pack_meshes({"morph": [a.id, b.id, float(q.get("t", 0.5))], "center": center, "level_abs": level}, meshes)
+        radius = float(q.get("r", maps[0].radius))
+        meshes, level = await asyncio.to_thread(morph_mesh, maps, weights, center, radius)
+        body = pack_meshes({"morph": ids, "weights": weights, "center": center, "level_abs": level}, meshes)
         return web.Response(body=body, content_type="application/octet-stream")
 
     async def box(self, request):

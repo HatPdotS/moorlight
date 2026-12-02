@@ -550,12 +550,12 @@ def _rms_estimate(mtz, f, d_min=None):
     return float(np.sqrt(n_p1 * (col ** 2).sum()) / mtz.cell.volume) if len(col) else 1.0
 
 
-def morph_mesh(a, b, t, center, radius):
-    """Chicken-wire contours of the map between difference maps a and b at fraction t (0: a, 1: b): the density
-    (1 - t)(a - mean_a) + t (b - mean_b), contoured at the level interpolated the same way, (1 - t) L_a + t L_b, with
-    L = level_sigma x rms of each map (both signs). Both maps are sampled on one cube at the finer of their spacings."""
-    t = min(max(float(t), 0.0), 1.0)
-    step = min(a.spacing(), b.spacing())
+def morph_mesh(maps, weights, center, radius):
+    """Chicken-wire contours of a weighted sum of difference maps around center: the density sum_k w_k (map_k - mean_k),
+    contoured at sum_k w_k L_k with L = level_sigma x rms of each map (both signs). Two maps with weights (1 - t, t)
+    blend linearly between them; four with Catmull-Rom weights give a cubic path through neighbouring maps. All maps are
+    sampled on one cube at the finest of their spacings."""
+    step = min(x.spacing() for x in maps)
     n = int(np.ceil(2 * radius / step)) + 1
     origin = np.asarray(center, dtype=float) - radius
     tr = gemmi.Transform()
@@ -563,12 +563,14 @@ def morph_mesh(a, b, t, center, radius):
     tr.vec.fromlist(origin.tolist())
     arr = np.zeros((n, n, n), dtype=np.float32)
     tmp = np.zeros((n, n, n), dtype=np.float32)
-    for x, w in ((a, 1 - t), (b, t)):
+    level = 0.0
+    for x, w in zip(maps, weights):
         if w == 0:
             continue
         x.grid.interpolate_values(tmp, tr)
-        arr += w * (tmp - x.mean)
-    level = (1 - t) * a.level_sigma * a.rms + t * b.level_sigma * b.rms
+        arr += np.float32(w) * (tmp - np.float32(x.mean))
+        level += w * x.level_sigma * x.rms
+    level = abs(level) or 1e-12
     out = []
     for sign in (1, -1):
         av = arr if sign > 0 else -arr

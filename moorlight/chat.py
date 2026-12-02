@@ -44,6 +44,10 @@ def _tour_guidance():
         return ""
 
 
+SYSTEM += ("\nSelections: select_atoms sets the atoms the user has selected (labelled), exactly as clicking them "
+           "does (replace, add or remove; whole residues; within N Å). Tools that act on 'the labelled atoms' (the "
+           "Kinetic tab's decomposition around them, H-bonds, Show only near) then use them; clear_annotations clears "
+           "labels and the selection.\n")
 SYSTEM += _tour_guidance()
 
 

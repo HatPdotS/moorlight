@@ -2005,6 +2005,39 @@ class Session(KineticMixin):
         self.broadcast({"type": "annotate", "clear_labels": bool(clear), "labels": [{"mol": m.id, "idx": i} for m, i in refs]})
         return [self._atom_label(m, i) for m, i in refs]
 
+    @command("Select atoms in the viewer, as the user does by clicking them: they get labels and become the labelled atoms "
+             "that tools take (the decomposition around the labelled atoms, H-bonds, Show only near, the figure look). "
+             "mode: replace (default), add or remove. Atom specs, or whole residues ('A/85': its heavy atoms); within: also "
+             "every heavy atom within that many Å of them (same molecule). An empty list with mode replace clears the "
+             "selection. At most 200 atoms.",
+             {"atoms": ("array", "atom or residue specs; " + ATOM_SPEC), "mode": ("string", "replace, add or remove"),
+              "within": ("number", "also the atoms within this many Å of them"), **MOL}, view_only=True)
+    def select_atoms(self, atoms=None, mode="replace", within=None, mol=None):
+        if mode not in ("replace", "add", "remove"):
+            raise ValueError("mode must be replace, add or remove")
+        atoms = [] if atoms is None else ([atoms] if isinstance(atoms, (str, dict)) else list(atoms))
+        picked = []
+        for spec in atoms:
+            m, idx = self.atoms(spec, mol, all_altlocs=False)
+            picked += [(m.id, i) for i in idx]
+        if within and picked:
+            by = {}
+            for mid, i in picked:
+                by.setdefault(mid, []).append(i)
+            for mid, idx in by.items():
+                m = self.molecules[mid]
+                near = set()
+                for js in cKDTree(m.xyz).query_ball_point(m.xyz[idx], float(within)):
+                    near.update(js)
+                picked += [(mid, i) for i in sorted(near) if m.elements[i] != "H"]
+        picked = list(dict.fromkeys(picked))
+        if len(picked) > 200:
+            raise ValueError(f"{len(picked)} atoms: too many to select (at most 200); use fewer atoms or a smaller radius")
+        self.broadcast({"type": "select", "mode": mode, "atoms": [{"mol": a, "idx": b} for a, b in picked]})
+        if mode == "replace":
+            self.annotations["labels"] = []
+        return {"mode": mode, "atoms": [f"{mid}#{self._atom_label(self.molecules[mid], i)}" for mid, i in picked]}
+
     @command("Draw a dashed line between two atoms (also in screenshots and figures): style 'distance' (with its value) or "
              "'hbond' (thinner, blue, no value unless label=true).",
              {"a": ("string", ATOM_SPEC), "b": ("string", ATOM_SPEC),

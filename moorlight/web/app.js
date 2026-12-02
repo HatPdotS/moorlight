@@ -169,6 +169,7 @@ function onServer(m) {
     case "figure_dir": S.figureDir = m.dir; break;
     case "ui": if (m.quick_tools) setQuickTools(m.quick_tools); if ("ribbon_collapsed" in m || m.ribbon_tab) applyRibbon(m); break;
     case "annotate": annotate(m); break;
+    case "select": applySelect(m); break;
     case "tour": renderTour(m); break;
     case "kinetic": setKinetic(m.state); break;
     case "log": addLog(m.text); break;
@@ -835,8 +836,38 @@ function toggleLabel(molId, idx) {
 function addLabel(molId, idx) {
   if (!S.labels.has(`${molId}:${idx}`) && S.mols.get(molId)) toggleLabel(molId, idx);
 }
+// a selection made by a command (e.g. the Claude chat's select_atoms): the same as clicking the atoms
+function applySelect(m) {
+  if (m.mode === "replace") {
+    for (const div of S.labels.values()) div.remove();
+    S.labels.clear();
+    S.selection = [];
+  }
+  for (const p of m.atoms || []) {
+    if (!S.mols.get(p.mol)) continue;
+    const k = S.selection.findIndex((x) => x.mol === p.mol && x.idx === p.idx);
+    if (m.mode === "remove") {
+      if (k >= 0) S.selection.splice(k, 1);
+      const div = S.labels.get(`${p.mol}:${p.idx}`);
+      if (div) { div.remove(); S.labels.delete(`${p.mol}:${p.idx}`); }
+    } else if (k < 0) {
+      S.selection.push(p);
+      if (!S.labels.has(`${p.mol}:${p.idx}`)) addLabel(p.mol, p.idx);
+    }
+  }
+  const mols = [...new Set((m.atoms || []).map((p) => p.mol))];      // as a click: their molecule becomes the active one
+  if (m.mode !== "remove" && mols.length === 1 && mols[0] !== S.activeMol && S.mols.get(mols[0])) {
+    S.activeMol = mols[0];
+    cmd("set_active_molecule", { mol: mols[0] }).catch(() => {});
+    renderMolList();
+  }
+  labelCountUI();
+  pushView();
+  redraw();
+  if (S.preview) refreshPreviewSoon();
+}
 function annotate(m) {
-  if (m.clear_labels) { for (const div of S.labels.values()) div.remove(); S.labels.clear(); }
+  if (m.clear_labels) { for (const div of S.labels.values()) div.remove(); S.labels.clear(); S.selection = []; labelCountUI(); }
   if (m.clear_distances) { for (const d of S.distances) { d.div.remove(); overlay.remove(d.line); } S.distances = []; }
   for (const l of m.labels || []) addLabel(l.mol, l.idx);
   for (const d of m.distances || []) if (S.mols.get(d.a.mol) && S.mols.get(d.b.mol)) addDistance(d.a, d.b, d.style, d.label);
@@ -871,6 +902,20 @@ function clearLabels() {
   for (const d of S.distances) { d.div.remove(); overlay.remove(d.line); }
   S.distances = [];
   redraw();
+}
+// Clear labels (button, L): the drawn labels and distances, the labelled-atom selection (what "around the labelled
+// atoms" uses) and the labels kept on the server (views, tours, figures)
+function clearAllLabels() {
+  clearLabels();
+  S.selection = [];
+  labelCountUI();
+  pushView();
+  cmd("clear_annotations").catch(() => {});
+  if (S.preview) refreshPreviewSoon();
+}
+function labelCountUI() {
+  const n = S.selection.length, el = document.getElementById("svd-nlab");
+  if (el) el.textContent = n ? `${n} labelled atom${n === 1 ? "" : "s"}` : "no atoms labelled: click atoms in the view";
 }
 function addDistance(a, b, style = "distance", showLabel = true) {
   const A = S.mols.get(a.mol).xyz, B = S.mols.get(b.mol).xyz;
@@ -1282,6 +1327,7 @@ async function onAtomClick(p, e) {
     const k = S.selection.findIndex((s) => s.mol === p.mol && s.idx === p.idx);
     if (k >= 0) S.selection.splice(k, 1); else S.selection.push(p);
     S.selection = S.selection.slice(-20);
+    labelCountUI();
     if (p.mol !== S.activeMol) { S.activeMol = p.mol; cmd("set_active_molecule", { mol: p.mol }).catch(() => {}); }
     pushView();
     if (S.preview) refreshPreviewSoon();
@@ -1841,7 +1887,7 @@ window.addEventListener("keydown", async (e) => {
     else if (k === "d" || k === "D") { S.slab = Math.max(1, S.slab * 0.85); redraw(); pushView(); }
     else if (k === "f" || k === "F") { S.slab = Math.min(200, S.slab * 1.15); redraw(); pushView(); }
     else if (k === "c" || k === "C") { S.cross = !S.cross; redraw(); }
-    else if (k === "l" || k === "L") clearLabels();
+    else if (k === "l" || k === "L") clearAllLabels();
     else if (k === "?") $("#help").classList.toggle("hidden");
     else if (k === "[") await kinStep(-1);
     else if (k === "]") await kinStep(1);
@@ -3278,6 +3324,8 @@ for (const [a, b] of [["#kin-prev", -1], ["#btn-kin-prev", -1], ["#kin-next", 1]
 $("#kin-play").onclick = () => kinPlay();
 $("#btn-kin-play").onclick = () => kinPlay();
 $("#btn-kin-panel").onclick = () => showSideTab("kinetic");
+document.querySelectorAll(".btn-clear-labels").forEach((b) => b.addEventListener("click", clearAllLabels));
+labelCountUI();
 $("#btn-maps-hide").onclick = () => cmd("hide_maps").then(() => status("all maps hidden")).catch(() => {});
 $("#kin-trace").onclick = () => setTool("trace");
 $("#kin-add").onclick = () => openDialog("data");

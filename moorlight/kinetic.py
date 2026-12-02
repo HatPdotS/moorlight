@@ -1042,14 +1042,17 @@ class KineticMixin:
         dark_local = get("dark.pdb")
         if self.kin["run"]:
             self.kinetic_close_run()
+        before = self.active_mol if any(m.visible for m in self.molecules.values()) else None
         models = {"dark": self.load_model(dark_local, name=f"{name}: dark")["mol"]}
+        if before is not None:              # a model is already shown: the run's models stay hidden, the active one stays
+            self.set_molecule(models["dark"], visible=False)
         for sp in species:
             p = get(f"species_{sp}.pdb", required=False)
             if p:
                 mid = self.load_model(p, name=f"{name}: species {sp}")["mol"]
                 self.set_molecule(mid, visible=False)
                 models[sp] = mid
-        self.set_active_molecule(models["dark"])
+        self.set_active_molecule(before if before is not None else models["dark"])
         # delays: a Kinetic data set of the same name, else the run's inputs.json (scan states), else the key's name
         delays = {}
         if inputs_path:

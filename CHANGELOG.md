@@ -2,6 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
+- Opening a kinetic run while a model is shown keeps the run's models hidden and the active model as it is.
+- **select_atoms** command (and so a tool of the built-in Claude chat): select atoms as by clicking them, by atom or
+  whole residue, replace / add / remove, optionally everything within N Å; the viewer labels them and tools that use the
+  labelled atoms take them. clear_annotations now clears the selection with the labels.
+- **Clear labels** button (Display > selection row, Figure > Measure, Decomp region row; key L): removes the atom
+  labels, the labelled-atom selection (which Decomp's region uses) and distance lines; Decomp shows how many atoms are
+  labelled.
 - **Kinetic morph:** steps, Play and the slider blend from one delay to the next (density and level interpolated,
   8 frames per step). Stepping also moves the ● map and an open data set row to the current delay.
 - Kinetic: a level set on a series or run map becomes the series level (every delay keeps it), and a map whose
