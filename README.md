@@ -182,14 +182,18 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
-- **Mixed model** (Kinetic tab): a dark and a light model with one light fraction α (default: the kinetic run's
-  activation, else 10 %), shown as the Models list's rows (visibility, colour, style, edit, close). **D** and **L** on
-  any model's row (here or in Models) set them, as R and Δ do for maps: D is the dark state, the reference of
-  difference refinement and the mixed model's dark (one setting for both); L the light (L again turns the mixed model
-  off). *New light copy* makes the light a copy of the dark to refine into the light state; difference refinement of it
-  then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn as lines under it
-  (its own style comes back when it stops being the dark). The dark defaults to the phase model, since the difference
-  maps' F_dark is computed from it (another dark is allowed, with a note). On
+- **Mixed models**: session objects, as models and maps are: a dark and a light model with one light fraction α
+  (default: the kinetic run's activation, else 10 %). They are listed in **Models** after the models (● current, a
+  tick showing or hiding both its models, its components "dark 2 · light 6", α, **PDB**, ×); any number can exist and
+  they can share models; one is current. **New mixed model** (Models, or the Kinetic tab) makes one from the dark
+  state (else the phase model) and a copy of it as the light, to refine into the light state; difference refinement of
+  the light then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn as lines
+  under it (its own style comes back when no mixed model has it as dark). **D** and **L** on any model's row set the
+  current mixed model's dark and light, as R and Δ do for maps (D is also difference refinement's reference: one dark
+  state). **PDB** writes it as one model with alternative conformers (where the light differs from the dark: the
+  dark's conformers at occupancy × (1 − α), the light's as further altlocs at × α) and opens it. The Kinetic tab shows
+  the current mixed model with its dark and light as full model rows. The dark defaults to the phase model, since the
+  difference maps' F_dark is computed from it (another dark is allowed, with a note). Saved with the session. On
   every data set's reflections F_mix = F_dark + α·KSCALE·(F_light − F_dark): F_dark and KSCALE are TorchRef's scaled
   model and scale from that data set's difference-map MTZ, F_light − F_dark the two molecules' structure factors, so
   the bulk solvent both share cancels. Its uses, all on amplitudes (the data set's MTZ is written again as
@@ -201,7 +205,9 @@ traces of a site against delay, and a view of a kinetic refinement run.
   - **Observed / Calc / Residual** (the series maps): the data set's dF, the model's |F_mix| − |F_dark| (what dF
     measures, for the model) or dF − that, with the same weight and phases, in place (same maps, levels, ticks).
   - **Fcalc map**: |F_mix| with its phases, as a map (for the data set at the pointer).
-  Recomputing the difference maps applies the mixed model again; a saved session keeps it (by molecule names).
+  Recomputing the difference maps applies the mixed model again; *Off* returns the series to TorchRef's maps (the
+  mixed model stays). Commands: `mixture_new`, `mixture_set`, `mixture_close`, `mixture_write`, and in the Kinetic tab
+  `kinetic_update_phases`, `kinetic_series_view`, `kinetic_fcalc_map`, `kinetic_mixture_off`.
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef

@@ -159,6 +159,7 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
         self._kinetic_init()
+        self._mixture_init()
         self._analysis_init()
 
     # ------------------------------------------------------------ plumbing
@@ -1066,6 +1067,11 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
                     self.set_refinement_options(space=ref["space"])
             except Exception as ex:
                 errors.append(f"refinement: {ex}")
+            if man.get("mixtures"):
+                try:
+                    self._mixtures_from_manifest(man["mixtures"], errors)
+                except Exception as ex:
+                    errors.append(f"mixed models: {type(ex).__name__}: {ex}")
             if man.get("kinetic"):
                 try:
                     self._kinetic_from_manifest(man["kinetic"], R, errors)
@@ -1129,14 +1135,17 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
         v = self._fresh_view()
         out = {"moorlight_session": MF.FORMAT, "title": title or self.session_title or self.tour.get("title") or "",
                "models": [], "maps": []}
+        run_models = set((self.kin["run"] or {}).get("models", {}).values())     # the kinetic run opens them again
+        dark_styles = {mx["dark"]: mx["dark_style"] for mx in self.mixtures.values() if mx.get("dark_style")}
         for m in self.molecules.values():
-            if not m.path:
+            if not m.path or m.id in run_models:
                 continue
             e = {"path": rel(m.path), "name": m.name, "visible": bool(m.visible)}
             if m.color:
                 e["color"] = m.color
-            if m.style:
-                e["style"] = m.style
+            style = dark_styles.get(m.id, m.style)      # a mixed model's dark: its own style, not the lines it is drawn as
+            if style:
+                e["style"] = style
             if m.id == self.active_mol:
                 e["active"] = True
             out["models"].append(e)
@@ -1164,6 +1173,9 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
             out["refinement"]["data"] = rel(self.data_file)
             if self.data_file_columns:
                 out["refinement"]["columns"] = self.data_file_columns
+        mixtures = self._mixtures_to_manifest()
+        if mixtures:
+            out["mixtures"] = mixtures
         kin = self._kinetic_to_manifest(rel)
         if kin:
             out["kinetic"] = kin
@@ -1478,6 +1490,8 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
         del self.molecules[m.id]
         self.active_mol = next(iter(self.molecules), None)
         self.broadcast({"type": "close_molecule", "mol": m.id})
+        if any(m.id in (mx["dark"], mx["light"]) for mx in self.mixtures.values()):
+            self.push_mixtures()                 # a mixed model lost a model (it says so when used)
         return "ok"
 
     @command("Set which molecule edits apply to.", {"mol": ("integer", "molecule id")}, view_only=True)
@@ -2422,9 +2436,9 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
             self.diff_map = int(diff_map) or None
         if dark_model is not None:
             self.dark_model = int(dark_model) or None
-            mix = self.kin.get("mix")
-            if mix and self.dark_model and self.dark_model not in (mix["dark"], mix["light"]):
-                self.kinetic_mixture(dark=self.dark_model)      # one dark state: the mixed model's follows
+            mx = self._mixc()
+            if mx and self.dark_model and self.dark_model not in (mx["dark"], mx["light"]):
+                self.mixture_set(dark=self.dark_model)          # one dark state: the current mixed model's follows
         self.push_rsr_settings()
         return self.rsr_settings()
 

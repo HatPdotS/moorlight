@@ -170,6 +170,7 @@ function onServer(m) {
     case "select": applySelect(m); break;
     case "tour": renderTour(m); break;
     case "kinetic": setKinetic(m.state); break;
+    case "mixtures": setMixtures(m); break;
     case "analysis": setAnalysis(m.state); break;
     case "log": addLog(m.text); break;
     case "status": status(m.text); if (!$("#open-dlg").classList.contains("hidden")) openMsg(m.text); break;
@@ -1936,6 +1937,82 @@ function renderMolList() {
   const box = $("#mol-list");
   box.innerHTML = "";
   for (const [id, mol] of S.mols) box.appendChild(molItem(id, mol));
+  for (const mx of S.mixtures || []) box.appendChild(mixItem(mx, "list"));
+  renderKinMixModels();          // the same rows in the Kinetic tab: one redraw keeps every tick in step
+}
+// Mixed models (server: mixture.py): session objects as models and maps are, a dark and a light model with a light
+// fraction α; one is current (●): D / L on model rows and the Kinetic tab use it. Its row: ●, a tick that shows or
+// hides both its models, its components (in Models only listed: they are model rows there already; the Kinetic tab
+// shows them as model rows under it), α, PDB (write it as one model with altlocs), close.
+const curMix = () => (S.mixtures || []).find((x) => x.current) ?? null;
+function setMixtures(m) {
+  S.mixtures = m.mixtures || [];
+  renderMolList();
+  if (KIN.st) renderMixture();
+}
+function mixItem(mx, owner, open = false) {
+  const wrap = document.createElement("div");
+  wrap.className = "mixitem";
+  const dark = S.mols.get(mx.dark), light = S.mols.get(mx.light);
+  const div = document.createElement("div");
+  div.className = "item";
+  div.innerHTML = `<input type="radio" name="mix-current-${owner}" ${mx.current ? "checked" : ""}>` +
+    `<input type="checkbox" ${dark?.group.visible && light?.group.visible ? "checked" : ""}>` +
+    `<span class="swatch mix-swatch">M</span><span class="name"></span>` +
+    (open ? "" : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
+    `<label class="mix-alpha">α <input type="number" step="0.5" min="0.1" max="100"> %</label>` +
+    `<button type="button" title="Write it as one model with alternative conformers (where the light differs: the dark's at occupancy × (1 − α), the light's at × α) and open it">PDB</button>` +
+    `<button type="button" title="Close the mixed model (its models stay)">×</button>`;
+  const [radio, cb, a] = div.querySelectorAll("input");
+  radio.title = "the current mixed model: D / L on model rows and the Kinetic tab use it";
+  cb.title = "show / hide its dark and light";
+  const nm = div.querySelector(".name");
+  nm.textContent = `M${mx.id}: ${mx.name}`;
+  nm.title = `dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
+  a.value = +(100 * mx.alpha).toFixed(3);
+  a.setAttribute("aria-label", `Light fraction of ${mx.name} (%)`);
+  a.title = "light fraction α: F_mix = F_dark + α·(F_light − F_dark)";
+  const M = String(mx.id);
+  radio.onchange = () => cmd("mixture_set", { mixture: M, current: true }).catch(() => {});
+  cb.onchange = () => {
+    for (const m of [dark, light]) if (m) m.group.visible = cb.checked;
+    redraw();
+    renderMolList();
+    cmd("mixture_set", { mixture: M, visible: cb.checked }).catch(() => {});
+  };
+  a.onchange = () => { const v = +a.value; if (v > 0 && v <= 100) mixCmd("mixture_set", { mixture: M, alpha: v / 100 }); };
+  if (!open) {                    // the components, listed: dark and light by model number
+    const md = div.querySelector(".mix-d"), ml = div.querySelector(".mix-l");
+    md.textContent = `dark ${mx.dark ?? "–"}`;
+    ml.textContent = `light ${mx.light ?? "–"}`;
+    md.title = mx.dark_name ?? "closed";
+    ml.title = mx.light_name ?? "closed";
+  }
+  div.querySelector("button[title^='Write it']").onclick = () => mixCmd("mixture_write", { mixture: M, load: true });
+  div.querySelector("button[title^='Close the mixed']").onclick = () => cmd("mixture_close", { mixture: M }).catch(() => {});
+  wrap.appendChild(div);
+  if (open) {
+    const comps = document.createElement("div");
+    comps.className = "mix-comps";
+    for (const [role, id] of [["dark", mx.dark], ["light", mx.light]]) {
+      const m = S.mols.get(id);
+      if (m) { comps.appendChild(molItem(id, m, role)); continue; }
+      const d = document.createElement("div");
+      d.className = "item";
+      d.innerHTML = `<span class="role-label">${role}</span><span class="hint" style="flex:1">model closed: ${role === "dark" ? "D" : "L"} on another model</span>`;
+      comps.appendChild(d);
+    }
+    wrap.appendChild(comps);
+  }
+  return wrap;
+}
+function renderKinMixModels() {
+  const box = $("#kin-mix-models");
+  if (!box) return;
+  box.innerHTML = "";
+  const mx = curMix();
+  if (mx) { box.appendChild(mixItem(mx, "kin", true)); return; }
+  box.innerHTML = `<div class="hint">No mixed model: New mixed model (the dark state, else the phase model, and a copy of it as the light), or L on a model's row</div>`;
 }
 // One model's row (visibility, carbon colour, size, hydrogens, style, edit, close), as in the Models list; label
 // names its role where a panel shows it for one (the Kinetic tab's mixed model). D and L, as R and Δ on a map: D the
@@ -1945,7 +2022,7 @@ function molItem(id, mol, label = null) {
   const div = document.createElement("div");
   div.className = "item" + (id === S.activeMol ? " active-mol" : "");
   const sw = `#${carbonColor(id).toString(16).padStart(6, "0")}`;
-  const mix = S.mix, darkId = mix ? mix.dark : S.rsrSettings?.dark_model, lightId = mix?.light;
+  const mix = curMix(), darkId = mix ? mix.dark : S.rsrSettings?.dark_model, lightId = mix?.light;
   const isDark = darkId === id, isLight = lightId === id;
   div.innerHTML = (label ? `<span class="role-label">${label}</span>` : "") +
     `<input type="checkbox" ${mol.group.visible ? "checked" : ""}>` +
@@ -1982,19 +2059,19 @@ function molItem(id, mol, label = null) {
   styleBtn.onclick = () => cmd("set_molecule", { mol: id, style: { sticks: "cartoon", cartoon: "lines", lines: "sticks" }[mol.style] || "sticks" });
   if (hcb) hcb.onchange = () => cmd("set_molecule", { mol: id, hydrogens: hcb.checked });
   const act = div.querySelector("button[title^='Make active']"), close = div.querySelector("button[title='Close']");
-  cb.onchange = () => { mol.group.visible = cb.checked; redraw(); cmd("set_molecule", { mol: id, visible: cb.checked }); };
+  cb.onchange = () => { mol.group.visible = cb.checked; redraw(); renderMolList(); cmd("set_molecule", { mol: id, visible: cb.checked }); };
   act.onclick = () => cmd("set_active_molecule", { mol: id });
   close.onclick = () => cmd("close_molecule", { mol: id });
   return div;
 }
 const modelName = (id) => `${id}: ${S.mols.get(id)?.data.name ?? "?"}`;
 async function setDarkModel(id) {
-  const mix = S.mix;
+  const mix = curMix();
   try {
     if (mix) {
-      if (mix.dark === id) { status("The mixed model needs a dark state: D on another model, or Off in the Kinetic tab"); return; }
-      if (mix.light === id) { status(`${modelName(id)} is the mixed model's light: L on another model first`); return; }
-      await cmd("kinetic_mixture", { dark: id });
+      if (mix.dark === id) { status(`${mix.name} needs a dark state: D on another model, or close it (× on its row)`); return; }
+      if (mix.light === id) { status(`${modelName(id)} is the light of ${mix.name}: L on another model first`); return; }
+      await cmd("mixture_set", { dark: id });
     } else if (S.rsrSettings?.dark_model === id) {
       await cmd("set_refinement_options", { dark_model: 0 });
       status("No dark model: difference refinement takes the residue's other altlocs, else the starting coordinates");
@@ -2006,12 +2083,12 @@ async function setDarkModel(id) {
   } catch (e) { /* cmd shows the error */ }
 }
 async function setLightModel(id) {
-  const mix = S.mix;
+  const mix = curMix();
   try {
-    if (mix?.light === id) { await cmd("kinetic_mixture_off"); status("Mixed model off: the series shows TorchRef's maps again"); return; }
+    if (mix?.light === id) { status(`${modelName(id)} is the light of ${mix.name} (× on its row closes the mixed model)`); return; }
     if ((mix ? mix.dark : S.rsrSettings?.dark_model) === id) { status(`${modelName(id)} is the dark state: D on another model first`); return; }
-    const r = await cmd("kinetic_mixture", { light: id });
-    status(`${modelName(id)}: the mixed model's light, with ${modelName(r.dark)} as dark, α ${+(100 * r.alpha).toFixed(3)} %`);
+    const r = await cmd(mix ? "mixture_set" : "mixture_new", { light: id });
+    status(`${modelName(id)}: the light of ${r.name}, with ${modelName(r.dark)} as dark, α ${+(100 * r.alpha).toFixed(3)} %`);
   } catch (e) { /* cmd shows the error */ }
 }
 
@@ -2852,9 +2929,6 @@ function showSideTab(name) {
 }
 function setKinetic(st) {
   const prev = KIN.st && KIN.st.index != null ? KIN.st.series[KIN.st.index]?.map : null;
-  const mixChanged = JSON.stringify(S.mix ?? null) !== JSON.stringify(st.mix ?? null);
-  S.mix = st.mix ?? null;
-  if (mixChanged) renderMolList();
   KIN.st = st;
   kinSelectionFollow(prev, st.index != null ? st.series[st.index]?.map : null);
   renderKinetic();
@@ -3005,22 +3079,9 @@ function renderKinetic() {
 function renderMixture() {
   const st = KIN.st;
   if (!st) return;
-  const mix = st.mix;
-  // the dark and the light as the Models list's rows; without a mixed model, the dark New light copy would use
-  const box = $("#kin-mix-models");
-  box.innerHTML = "";
-  const darkId = mix ? mix.dark : (S.rsrSettings?.dark_model ?? st.phase_model ?? null);
-  for (const [role, mid] of [["dark", darkId], ["light", mix?.light ?? null]]) {
-    const mol = mid != null ? S.mols.get(mid) : null;
-    if (mol) { box.appendChild(molItem(mid, mol, role)); continue; }
-    const div = document.createElement("div");
-    div.className = "item";
-    div.innerHTML = `<span class="role-label">${role}</span><span class="hint" style="flex:1">` +
-      (role === "light" ? "none: New light copy, or L on a model's row" : "none: D on a model's row") + `</span>`;
-    box.appendChild(div);
-  }
-  if (document.activeElement !== $("#kin-mix-alpha")) $("#kin-mix-alpha").value = mix ? +(100 * mix.alpha).toFixed(3) : "";
-  $("#kin-mix-alpha").disabled = !mix;
+  const mix = st.mix;            // the current mixed model and the series' use of it
+  renderKinMixModels();
+  $("#kin-mix-new").textContent = mix ? "New light copy" : "New mixed model";
   $("#kin-mix-phases").disabled = !mix;
   $("#kin-mix-dark-phases").disabled = !mix?.phases;
   $("#kin-fcalc").disabled = !mix;
@@ -3030,7 +3091,7 @@ function renderMixture() {
     b.setAttribute("aria-pressed", String(b.dataset.view === view));
     b.disabled = !mix && b.dataset.view !== "observed";
   });
-  $("#kin-mix-sum").textContent = mix ? `α ${+(100 * mix.alpha).toFixed(3)} % · phases: ` +
+  $("#kin-mix-sum").textContent = mix ? `M${mix.id} · α ${+(100 * mix.alpha).toFixed(3)} % · phases: ` +
     (mix.phases ? `mixed model${mix.updated ? ` (${mix.updated})` : ""}` : "phase model") + (view !== "observed" ? ` · ${view}` : "") : "";
   $("#kin-mix-note").textContent = mix?.note || "";
 }
@@ -3639,8 +3700,8 @@ $("#kin-run-key").onchange = (e) => cmd("kinetic_run_show", { index: +e.target.v
 $("#kin-run-prev").onclick = () => cmd("kinetic_run_show", { step: -1 }).catch(() => {});
 $("#kin-run-next").onclick = () => cmd("kinetic_run_show", { step: 1 }).catch(() => {});
 document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListener("click", () => cmd("kinetic_run_show", { view: b.dataset.view }).catch(() => {})));
-$("#kin-mix-new").onclick = () => mixCmd("kinetic_mixture", { new_light: true });
-$("#kin-mix-alpha").onchange = (e) => { const v = +e.target.value; if (v > 0 && v <= 100) mixCmd("kinetic_mixture", { alpha: v / 100 }); };
+$("#kin-mix-new").onclick = () => curMix() ? mixCmd("mixture_set", { new_light: true }) : mixCmd("mixture_new", {});
+$("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
 $("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
 $("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
 $("#kin-mix-off").onclick = () => mixCmd("kinetic_mixture_off", {});
@@ -3741,6 +3802,7 @@ async function init() {
   for (const l of st.log) { $("#log").textContent += l + "\n"; }
   for (const c of st.chat) chatAdd(c);
   $("#chat-bash").checked = !!st.chat_settings?.allow_bash;
+  if (st.mixtures) S.mixtures = st.mixtures.mixtures || [];
   if (st.rsr_settings) setRsrSettings(st.rsr_settings);
   if (st.rsr) startRSR({ mol: st.rsr.mol, idx: st.rsr.idx });
   if (st.tour) renderTour(st.tour);

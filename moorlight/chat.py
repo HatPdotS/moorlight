@@ -55,9 +55,11 @@ SYSTEM += ("Analysis (the Analysis tab, after Fiji's ROI Manager / Measure / Res
            "with analysis_put. Read results back with analysis_list / analysis_get instead of recomputing; "
            "analysis_rerun makes a new version with changed arguments (old versions stay). analysis_figure saves PNG, "
            "SVG and CSV. Prefer a result in the index over a long table of numbers in the chat.\n")
-SYSTEM += ("Mixed model (Kinetic tab): kinetic_mixture sets a dark and a light molecule with a light fraction alpha "
-           "(new_light copies the dark to refine into the light state; difference refinement of the light uses the "
-           "dark as reference, against any map: set_refinement_options target=difference diff_map=<map id>). "
+SYSTEM += ("Mixed models (session objects, listed in Models): mixture_new makes one of a dark and a light model with a "
+           "light fraction alpha (without light it copies the dark to refine into the light state), mixture_set "
+           "changes one or makes it current, mixture_write writes it as one model with altlocs, mixture_close closes "
+           "it. Difference refinement of the light uses the current one's dark as reference, against any map: "
+           "set_refinement_options target=difference diff_map=<map id>. "
            "kinetic_series_view shows the series as observed, calc (the model's difference) or residual; "
            "kinetic_update_phases re-phases the observed amplitudes with the mixed model (source=dark goes back); "
            "kinetic_fcalc_map shows its Fcalc.\n")

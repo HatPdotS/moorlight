@@ -2,6 +2,12 @@
 
 ## 0.4.0 (unreleased)
 
+- **Mixed models are session objects** (`mixture_new`, `mixture_set`, `mixture_close`, `mixture_write`): listed in
+  Models after the models with their components, ● current, a tick for both models, α, PDB (one model with altlocs:
+  dark at 1 − α, light at α where they differ) and close; several can exist and share models; D / L and the Kinetic tab
+  use the current one; saved in the session file (`mixtures`). Model ticks stay in step between Models and the
+  Kinetic tab. A saved session no longer lists the kinetic run's models (the run opens them), and a mixed model's dark
+  is saved with its own style.
 - **Models** (was Molecules): one model row for the Models list and the Kinetic tab's mixed model; D (dark state:
   difference refinement's reference and the mixed model's dark) and L (the mixed model's light) on every row, as R / Δ
   on maps. The mixed model's dark is drawn as lines and gets its own style back afterwards.

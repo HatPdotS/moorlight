@@ -39,7 +39,10 @@ Fields (all optional except a path per entry):
   the scaler, default true), ``d_min``, ``level`` (series contour in noise SD), ``radius`` (trace sphere, Å), ``fit``
   (``step``, ``decay``, ``rise_decay`` or ``none``), ``compute`` (default true: the difference maps are computed with
   TorchRef when the session opens, from the cache when the inputs are unchanged). Only the MTZs and the model are
-  needed; Moorlight makes the difference maps itself.
+  needed; Moorlight makes the difference maps itself. ``mixture``: how the series uses the current mixed model,
+  ``phases`` (true: re-phased with it) and ``view`` (``observed``, ``calc`` or ``residual``).
+- ``mixtures``: mixed models, each ``name``, ``dark`` and ``light`` (names of models of this manifest), ``alpha``
+  (light fraction, 0 to 1) and ``current`` (true for the one D / L and the Kinetic tab use).
 - ``tour``: ``title``, ``stops`` and ``start`` (the stop it opens on; without it, the manifest opens on ``view``).
   A stop is ``{"name", "text", "view"}``; ``view`` holds ``center``/``zoom``/``orient``/``slab`` and optionally
   ``maps`` / ``molecules`` lists of ``{"name", "visible", "level_sigma", ...}`` (with a ``maps`` list, maps not in it are

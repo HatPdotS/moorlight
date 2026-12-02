@@ -375,9 +375,8 @@ class KineticMixin:
         self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
                     "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
                     "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": False,
-                    "scale": "noise", "mix": None}
+                    "scale": "noise", "mix_phases": False, "mix_view": "observed", "mix_updated": None}
         self._svd = None
-        self._mix_calc = None
         self._kin_thread = None
 
     # ---------------------------------------------------------------- state
@@ -1585,14 +1584,10 @@ class KineticMixin:
                 errors.append(f"kinetic run {k['run']}: {type(e).__name__}: {e}")
         if k.get("mixture"):                     # applied once the difference maps are there
             mx = k["mixture"]
-            byname = lambda n: next((m.id for m in self.molecules.values() if m.name == n), None)  # noqa: E731
-            dark, light = byname(mx.get("dark")), byname(mx.get("light"))
-            if dark is None or light is None:
-                errors.append(f"kinetic mixture: no molecule {mx.get('dark') if dark is None else mx.get('light')}")
-            else:
-                self.kin["mix"] = {"dark": dark, "light": light, "alpha": float(mx.get("alpha", 0.1)),
-                                   "phases": bool(mx.get("phases")), "view": mx.get("view", "observed"),
-                                   "fcalc_map": None, "updated": None, "note": ""}
+            if mx.get("dark") and mx.get("light"):          # older sessions kept the mixed model here
+                self._mixtures_from_manifest([{**mx, "current": True}], errors)
+            self.kin["mix_phases"] = bool(mx.get("phases"))
+            self.kin["mix_view"] = mx.get("view", "observed") if self._mixc() else "observed"
         self.push_kinetic()
         if k.get("compute", True) and self.kin["reference"] in self.kin["datasets"] and len(self.kin["datasets"]) > 1:
             if self.kin["phase_model"] is None and not self.molecules:
@@ -1622,8 +1617,6 @@ class KineticMixin:
             out["phase_model"] = self.molecules[k["phase_model"]].name
         if k["run"]:
             out["run"] = rel(k["run"]["path"])
-        mix = k["mix"]
-        if mix and mix["dark"] in self.molecules and mix["light"] in self.molecules:
-            out["mixture"] = {"dark": self.molecules[mix["dark"]].name, "light": self.molecules[mix["light"]].name,
-                              "alpha": mix["alpha"], "phases": mix["phases"], "view": mix["view"]}
+        if k["mix_phases"] or k["mix_view"] != "observed":     # the use of the current mixed model (see "mixtures")
+            out["mixture"] = {"phases": k["mix_phases"], "view": k["mix_view"]}
         return out
