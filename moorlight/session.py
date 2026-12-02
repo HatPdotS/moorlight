@@ -24,6 +24,7 @@ from .remote import Remotes, RemoteError, spec as remote_spec
 from .commands import COMMANDS, command  # noqa: E402,F401  (COMMANDS is imported from here by the server)
 from .kinetic import KineticMixin  # noqa: E402
 from .analysis import AnalysisMixin  # noqa: E402
+from .mixture import MixtureMixin  # noqa: E402
 
 
 RES = {"chain": ("string", "chain id"), "resseq": ("integer", "residue number")}
@@ -112,7 +113,7 @@ def _looks_like_difference_map(path, ccp4):
     return abs(float(a.mean())) < 0.1 * sd and a.min() < -0.5 * a.max() and a.max() > 3.5 * sd and a.min() < -3.5 * sd
 
 
-class Session(KineticMixin, AnalysisMixin):
+class Session(KineticMixin, MixtureMixin, AnalysisMixin):
     def __init__(self, workdir=None, sample_rate=3.0, remotes=None):
         self.workdir = workdir or os.getcwd()
         self.sample_rate = sample_rate
@@ -2178,9 +2179,12 @@ class Session(KineticMixin, AnalysisMixin):
         xmap = self.maps.get(self.refinement_map) if (use_map and self.refinement_map) else None
         dmap = self.maps.get(self.diff_map) if (use_diff and self.diff_map) else None
         if use_diff and dmap is None:
-            raise ValueError("difference target needs a difference map (set one with set_refinement_options)")
+            raise ValueError("the difference target needs a Δ map: any map (Δ on its row in a map list, the Δ map "
+                             "choice under Refinement, or set_refinement_options diff_map=)")
         if xmap is None and dmap is None:
             self.say("warning: no refinement map set – regularising geometry only")
+        if dmap is not None:
+            self.say(f"difference target: map [{dmap.id}] {dmap.name}")
         dark = self.molecules.get(self.dark_model) if self.dark_model not in (None, m.id) else None
         job = RSRJob(m, xmap, idx, weight=weight or self.rsr_weight, altloc=altloc,
                      cif_paths=self.cif_paths, on_update=on_update, nonbonded=self.rsr_nonbonded,
@@ -2374,7 +2378,9 @@ class Session(KineticMixin, AnalysisMixin):
               "target": ("string", "map | difference | both"), "weight": ("number", "map weight (60)"),
               "diff_weight": ("number", "difference weight (60)"), "nonbonded": ("boolean", "atoms repel"),
               "refinement_map": ("integer", "map id for the map target"),
-              "diff_map": ("integer", "map id for the difference target"),
+              "diff_map": ("integer", "map id for the difference target: any map (a difference map of the data "
+                                      "sets, the kinetic run's, the morph map, a decomposition mode, a CCP4 map, ...); 0 "
+                                      "clears it"),
               "dark_model": ("integer", "molecule id of the dark state (0 = none)")})
     def set_refinement_options(self, target=None, weight=None, diff_weight=None, nonbonded=None,
                                refinement_map=None, diff_map=None, dark_model=None, space=None, data=None,
@@ -2411,6 +2417,8 @@ class Session(KineticMixin, AnalysisMixin):
             self.refinement_map = int(refinement_map) or None
             self.push_maps()
         if diff_map is not None:
+            if int(diff_map) and int(diff_map) not in self.maps:
+                raise ValueError(f"no map {diff_map}")
             self.diff_map = int(diff_map) or None
         if dark_model is not None:
             self.dark_model = int(dark_model) or None

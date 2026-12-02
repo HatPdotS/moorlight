@@ -142,7 +142,7 @@ function pushView() {
 
 function onServer(m) {
   switch (m.type) {
-    case "model": setMolecule(m.mol); renderRsrSelects(); ligCache = null; break;
+    case "model": setMolecule(m.mol); renderRsrSelects(); ligCache = null; if (KIN.st) renderMixture(); break;
     case "close_molecule": removeMolecule(m.mol); break;
     case "active_molecule": S.activeMol = m.mol; renderMolList(); break;
     case "maps": setMaps(m.maps, m.refinement_map); renderRsrSelects(); break;
@@ -1812,13 +1812,31 @@ function setRsrSettings(st) {
   $("#rsr-diff-weight").value = st.diff_weight;
   $("#rsr-nonbonded").checked = st.nonbonded;
   renderRsrSelects();
-  renderMapList();
+  mapPanelsChanged();          // the R / Δ marks of every map's controls (Maps list, Kinetic, Decomp)
+}
+// Δ on a map: real-space difference refinement against that map (any map); with the map target chosen, the target
+// becomes difference. Δ on the current Δ map stops using it (and a difference-only target goes back to the map).
+async function setDiffMap(id) {
+  const st = S.rsrSettings || {};
+  try {
+    if (st.diff_map === id) {
+      await cmd("set_refinement_options", { diff_map: 0, ...(st.target === "difference" ? { target: "map" } : {}) });
+      status("No Δ map: refinement fits the R map");
+      return;
+    }
+    await cmd("set_refinement_options", { diff_map: id, ...(st.target === "map" ? { target: "difference" } : {}) });
+    const m = S.maps.get(id);
+    status(`Δ map [${id}] ${m?.info.name ?? ""}: real-space refinement now fits the model's light − dark density to it` +
+      (S.rsrSettings?.dark_model ? "" : " (dark: other altlocs, else the starting coordinates)"));
+  } catch (e) { /* cmd shows the error */ }
 }
 function renderRsrSelects() {
   const st = S.rsrSettings || {};
   const dm = $("#rsr-diff-map");
-  dm.innerHTML = `<option value="0">—</option>` + [...S.maps.values()].filter((m) => m.info.kind === "diff")
-    .map((m) => `<option value="${m.info.id}">[${m.info.id}] ${m.info.name}</option>`).join("");
+  // any map can be the Δ map; difference maps first
+  const maps = [...S.maps.values()].sort((a, b) => (a.info.kind !== "diff") - (b.info.kind !== "diff"));
+  dm.innerHTML = `<option value="0">—</option>` + maps.map((m) => `<option value="${m.info.id}">[${m.info.id}] ` +
+    `${escHtml(m.info.name)}${m.info.kind === "diff" ? "" : " (density map)"}</option>`).join("");
   dm.value = st.diff_map ?? 0;
   const dk = $("#rsr-dark");
   dk.innerHTML = `<option value="0">other altlocs / start coords</option>` + [...S.mols.values()]
@@ -2003,9 +2021,8 @@ function mapItem(id, m, owner) {
       `<span class="swatch" style="background:${color}"></span>` +
       `<span class="name"></span>` +
       `<span title="refinement map (target: map)" style="cursor:pointer;color:${S.refinementMap === id ? "#e6c229" : "#444"}">R</span>` +
-      (i.kind === "diff"
-        ? `<span title="difference map (target: difference)" style="cursor:pointer;color:${S.rsrSettings?.diff_map === id ? "#4fd0ff" : "#444"}">Δ</span>`
-        : `<span style="width:0.7em"></span>`) +
+      `<span title="${S.rsrSettings?.diff_map === id ? "the Δ map of real-space difference refinement; click to stop using it"
+        : "refine against this map in real space with the difference target (the model's light − dark density fitted to it)"}" style="cursor:pointer;color:${S.rsrSettings?.diff_map === id ? "#4fd0ff" : "#444"}">Δ</span>` +
       `<button type="button" class="blur-toggle" aria-expanded="false">B</button>` +
       `<button title="Close">×</button>`;
     const nm = div.querySelector(".name");
@@ -2014,8 +2031,8 @@ function mapItem(id, m, owner) {
     div.querySelector("button[title='Close']").onclick = () => cmd("close_map", { map_id: id });
     const [radio, cb] = div.querySelectorAll("input");
     const rbtn = div.querySelector("span[title^='refinement map']");
-    const dbtn = div.querySelector("span[title^='difference map']");
-    if (dbtn) dbtn.onclick = () => cmd("set_refinement_options", { diff_map: id });
+    const dbtn = div.querySelector("span[title^='the Δ map'], span[title^='refine against this map']");
+    dbtn.onclick = () => setDiffMap(id);
     radio.onchange = () => { S.scrollMap = id; pushView(); mapPanelsChanged(null); };
     cb.onchange = () => { i.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
       if (i.series) seriesFollow(id, cb.checked);
@@ -2931,7 +2948,44 @@ function renderKinetic() {
   renderKinPlot();
   renderRun();
   renderSvd();
+  renderMixture();
   renderMapList();
+}
+// The mixed model: dark + light molecules with a light fraction α (server: mixture.py)
+function renderMixture() {
+  const st = KIN.st;
+  if (!st) return;
+  const mix = st.mix;
+  const fill = (sel, cur, none) => {
+    if (document.activeElement === sel) return;
+    sel.innerHTML = (none ? `<option value="0">${none}</option>` : "") + [...S.mols.values()]
+      .map((m) => `<option value="${m.data.id}">${m.data.id}: ${escHtml(m.data.name)}</option>`).join("");
+    sel.value = String(cur ?? 0);
+  };
+  fill($("#kin-mix-dark"), mix?.dark ?? st.phase_model ?? S.activeMol, null);
+  fill($("#kin-mix-light"), mix?.light, "— none: New copy makes one");
+  if (document.activeElement !== $("#kin-mix-alpha")) $("#kin-mix-alpha").value = mix ? +(100 * mix.alpha).toFixed(3) : "";
+  $("#kin-mix-alpha").disabled = !mix;
+  $("#kin-mix-phases").disabled = !mix;
+  $("#kin-mix-dark-phases").disabled = !mix?.phases;
+  $("#kin-fcalc").disabled = !mix;
+  $("#kin-mix-off").disabled = !mix;
+  const view = mix?.view || "observed";
+  document.querySelectorAll("#kin-view button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    b.disabled = !mix && b.dataset.view !== "observed";
+  });
+  $("#kin-mix-sum").textContent = mix ? `α ${+(100 * mix.alpha).toFixed(3)} % · phases: ` +
+    (mix.phases ? `mixed model${mix.updated ? ` (${mix.updated})` : ""}` : "phase model") + (view !== "observed" ? ` · ${view}` : "") : "";
+  $("#kin-mix-note").textContent = mix?.note || "";
+}
+async function mixCmd(name, args, busy) {
+  if (busy) status(busy);
+  try {
+    const r = await cmd(name, args);
+    if (r?.message) status(r.message);
+    return r;
+  } catch (e) { /* cmd shows the error */ }
 }
 function kinCurrentText() {
   const st = KIN.st;
@@ -3530,6 +3584,15 @@ $("#kin-run-key").onchange = (e) => cmd("kinetic_run_show", { index: +e.target.v
 $("#kin-run-prev").onclick = () => cmd("kinetic_run_show", { step: -1 }).catch(() => {});
 $("#kin-run-next").onclick = () => cmd("kinetic_run_show", { step: 1 }).catch(() => {});
 document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListener("click", () => cmd("kinetic_run_show", { view: b.dataset.view }).catch(() => {})));
+$("#kin-mix-dark").onchange = (e) => mixCmd("kinetic_mixture", { dark: +e.target.value });
+$("#kin-mix-light").onchange = (e) => +e.target.value ? mixCmd("kinetic_mixture", { light: +e.target.value }) : mixCmd("kinetic_mixture_off", {});
+$("#kin-mix-new").onclick = () => mixCmd("kinetic_mixture", { new_light: true, ...(+$("#kin-mix-dark").value ? { dark: +$("#kin-mix-dark").value } : {}) });
+$("#kin-mix-alpha").onchange = (e) => { const v = +e.target.value; if (v > 0 && v <= 100) mixCmd("kinetic_mixture", { alpha: v / 100 }); };
+$("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
+$("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
+$("#kin-mix-off").onclick = () => mixCmd("kinetic_mixture_off", {});
+$("#kin-fcalc").onclick = () => mixCmd("kinetic_fcalc_map", {});
+document.querySelectorAll("#kin-view button").forEach((b) => b.addEventListener("click", () => mixCmd("kinetic_series_view", { view: b.dataset.view })));
 $("#kin-src").onchange = async (e) => { await cmd("kinetic_options", { trace_source: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
 $("#kin-model").onchange = (e) => e.target.value && cmd("kinetic_options", { phase_model: +e.target.value });
 $("#kin-weight").onchange = (e) => cmd("kinetic_options", { weight: e.target.value });

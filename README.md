@@ -52,7 +52,7 @@ moorlight merlin:/data/user/me/run/   # a folder on another machine, over SSH (s
   that data set (`update_phases`). *Real space* fits the zone to the refinement map (marked **R**) with TorchRef
   restraints for the moving residues and a shell around them; it is the only choice without observed data (CCP4 maps
   only) and for the difference target. The Refinement panel says which one is used.
-- **Difference target.** Set the refinement target to *difference* (or *map + difference*). Moving atoms are then fitted so that the model's light-minus-dark density matches a difference map (WDF by default), with a fitted scale. The dark reference is D.pdb for TorchRef difference refinement, otherwise the residue's other alternative conformers, otherwise the starting coordinates. The banner shows the live difference CC.
+- **Difference target.** Set the refinement target to *difference* (or *map + difference*), or click **Δ** on any map's row (Maps list, Kinetic, Decomp: a difference map of the data sets, the kinetic run's map, the morph map, a decomposition mode, a CCP4 map, ...), which also switches the map target to difference; Δ again stops using it. Moving atoms are then fitted so that the model's light-minus-dark density matches that map (WDF by default), with a fitted scale. A kinetic map that is recomputed or switched (data set maps, the run's observed / model / residual, decomposition modes) keeps its Δ role; when the morph map goes, the Δ map is cleared. The dark reference is D.pdb for TorchRef difference refinement, otherwise the residue's other alternative conformers, otherwise the starting coordinates. The banner shows the live difference CC.
 - **Repulsion.** Non-bonded repulsion is off by default, so you can pull atoms on top of each other. Tick *atoms repel* to switch it on.
 - **Building.** Alternative conformers, rotamers ranked by density, mutate, pepflip, adding residues at either terminus, renumbering, deleting (the Delete tool stays on until Esc: click one residue, atom (Shift) or side chain (Alt) after another), waters (W, or *Find water sites*), ions, ligands from a CIF that contains coordinates, occupancy/B, undo/redo, save.
 - **Peaks tab.** Lists the strongest ± difference peaks with their nearest atom, after symmetry mapping. Click a peak to go there.
@@ -182,6 +182,22 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
+- **Mixed model** (Kinetic tab): a dark and a light molecule with one light fraction α (default: the kinetic run's
+  activation, else 10 %). *New copy* makes the light a copy of the dark to refine into the light state; difference
+  refinement of it then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn
+  as lines under it. The dark defaults to the phase model, since the difference maps' F_dark is computed from it. On
+  every data set's reflections F_mix = F_dark + α·KSCALE·(F_light − F_dark): F_dark and KSCALE are TorchRef's scaled
+  model and scale from that data set's difference-map MTZ, F_light − F_dark the two molecules' structure factors, so
+  the bulk solvent both share cancels. Its uses, all on amplitudes (the data set's MTZ is written again as
+  `mixture.mtz` next to TorchRef's, with `dF_calc`, `dF_resid`, `Fc_mix`, `PH_mix` and TorchRef's phases kept as
+  `PHDELWT_dark`):
+  - **Update phases**: the observed amplitudes dF·w re-phased with arg F_mix, nothing re-scaled; every series map, the
+    morph map, decomposition and traces use the new phases (they read that MTZ). *Dark phases* goes back to
+    TorchRef's maps exactly. The log gives the mean phase shift.
+  - **Observed / Calc / Residual** (the series maps): the data set's dF, the model's |F_mix| − |F_dark| (what dF
+    measures, for the model) or dF − that, with the same weight and phases, in place (same maps, levels, ticks).
+  - **Fcalc map**: |F_mix| with its phases, as a map (for the data set at the pointer).
+  Recomputing the difference maps applies the mixed model again; a saved session keeps it (by molecule names).
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef

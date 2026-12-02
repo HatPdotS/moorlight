@@ -308,8 +308,8 @@ def compute_difference(ref_path, ref_cols, path, cols, model_path, cifs, d_min, 
     return {"r_work": float(r_work), "r_free": float(r_free), "d_min": float(res)}
 
 
-def model_phases(model_path, cifs, hkl, d_min):
-    """Phases (degrees) of a model's TorchRef structure factors at hkl."""
+def model_fcalc(model_path, cifs, hkl, d_min):
+    """A model's TorchRef structure factors at hkl (complex, as the model computes them: no scale, no solvent)."""
     import torch
     from torchref.cli._common import load_model
 
@@ -320,7 +320,12 @@ def model_phases(model_path, cifs, hkl, d_min):
         model = load_model(model_path, max_res=d_min, device="cpu", cif=list(cifs) or None)
         with torch.no_grad():
             f = model(torch.as_tensor(np.asarray(hkl), dtype=torch.int64))
-    return np.degrees(np.angle(f.cpu().numpy())).astype(np.float32)
+    return f.cpu().numpy().astype(np.complex128)
+
+
+def model_phases(model_path, cifs, hkl, d_min):
+    """Phases (degrees) of a model's TorchRef structure factors at hkl."""
+    return np.degrees(np.angle(model_fcalc(model_path, cifs, hkl, d_min))).astype(np.float32)
 
 
 def inverse_variance_weights(sig):
@@ -370,8 +375,9 @@ class KineticMixin:
         self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
                     "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
                     "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": False,
-                    "scale": "noise"}
+                    "scale": "noise", "mix": None}
         self._svd = None
+        self._mix_calc = None
         self._kin_thread = None
 
     # ---------------------------------------------------------------- state
@@ -390,7 +396,7 @@ class KineticMixin:
                             "label": fmt_delay(self.kin["datasets"][x.kin_ds]["delay"]),
                             "name": self.kin["datasets"][x.kin_ds]["name"], "noise": x.noise} for x in series],
                 "index": cur, "job": job, "trace": k["trace"], "trace_source": self._trace_source(),
-                "run": self._run_info(), "svd": self.kin["svd"]}
+                "run": self._run_info(), "svd": self.kin["svd"], "mix": self._mix_info()}
 
     def push_kinetic(self):
         self.broadcast({"type": "kinetic", "state": self.kinetic_state()})
@@ -717,6 +723,11 @@ class KineticMixin:
             with self.lock:                      # nothing is shown until a delay is picked
                 self._apply_level()
                 self.push_maps()
+            if self._mix_active():               # the mixed model's phases / view again on the new maps
+                try:
+                    self._mix_apply()
+                except Exception as e:
+                    self.say(f"kinetic: mixed model not applied: {type(e).__name__}: {e}")
             self.push_kinetic()
             self.say("kinetic: " + job["message"])
 
@@ -807,6 +818,7 @@ class KineticMixin:
         x = XMap.from_mtz(mtz, f, "PHDELWT", "diff", self._series_name(d), os.path.basename(d["path"]),
                           self.sample_rate)
         x.path = mtz_path
+        x.base_path = mtz_path          # TorchRef's map; the mixed model's phases / views are written next to it
         x.kin_ds = d["id"]
         x.series = True
         x.sig = sig
@@ -820,11 +832,7 @@ class KineticMixin:
             for old in [o for o in self.maps.values() if getattr(o, "kin_ds", None) == d["id"]]:
                 x.visible = old.visible
                 x.radius = old.radius
-                self.maps.pop(old.id)
-                if self.diff_map == old.id:
-                    self.diff_map = x.id
-                if self.refinement_map == old.id:
-                    self.refinement_map = None
+                self._replace_map(old, x)
             self.maps[x.id] = x
             self._set_level(x)
             self.push_maps()
@@ -848,6 +856,20 @@ class KineticMixin:
         if scale == "dark" and getattr(x, "dark_rms", None):
             return x.dark_rms
         return x.noise or x.rms
+
+    def _replace_map(self, old, new=None):
+        """Take a kinetic map out of the session (it is recomputed, switched or dropped); refinement settings that
+        named it move to its replacement, or are cleared."""
+        self.maps.pop(old.id, None)
+        moved = []
+        for attr, what in (("diff_map", "Δ map"), ("refinement_map", "R map")):
+            if getattr(self, attr) == old.id:
+                setattr(self, attr, new.id if new is not None else None)
+                moved.append(what)
+        if moved:
+            self.push_rsr_settings()
+            if new is None:
+                self.say(f"{' and '.join(moved)} [{old.id}] {old.name} is gone: choose another for refinement")
 
     def _set_level(self, x):
         u = self._unit(x)
@@ -934,6 +956,7 @@ class KineticMixin:
                 x = XMap(label or "morph", grid, "diff", "morph")
                 x.kin_morph = True
                 x.radius = maps[0][0].radius
+                x.resolution = maps[0][0].resolution
                 self.maps[x.id] = x
             else:
                 x.set_base(grid)            # keeps a blur B set on the morph map
@@ -952,7 +975,7 @@ class KineticMixin:
     def kinetic_morph_off(self):
         x = next((m for m in self.maps.values() if getattr(m, "kin_morph", False)), None)
         if x is not None:
-            self.maps.pop(x.id)
+            self._replace_map(x)
         series = self._series()
         if series:
             self._show_only(series[self._current(series)])
@@ -1236,9 +1259,7 @@ class KineticMixin:
             old = self.maps.get(run["map"]) if run["map"] is not None else None
             if old is not None:
                 x.radius = old.radius
-                self.maps.pop(old.id)
-                if self.diff_map == old.id:
-                    self.diff_map = x.id
+                self._replace_map(old, x)
             self.maps[x.id] = x
             run["map"] = x.id
             self._set_level(x)
@@ -1427,7 +1448,7 @@ class KineticMixin:
             above += 1
         K = min(len(S), 8)
         for old in [x for x in self.maps.values() if getattr(x, "kin_svd", None) is not None]:
-            self.maps.pop(old.id)          # component maps of an earlier SVD do not belong to this one
+            self._replace_map(old)         # component maps of an earlier SVD do not belong to this one
         self.push_maps()
         self._svd = {"U": U, "A": A, "W": W, "SL": SL, "SD": SD, "noise": noise, "dark_of": dark_of, "phi": phi,
                      "hkl": hkl, "cell": cell, "sg": sg}
@@ -1506,7 +1527,7 @@ class KineticMixin:
             x.level_sigma = 3.0                # modes open at 3 x their map rms, and keep their own level
             for old in [o for o in self.maps.values() if getattr(o, "kin_svd", None) == k + 1]:
                 x.radius, x.level_sigma = old.radius, old.level_sigma
-                self.maps.pop(old.id)
+                self._replace_map(old, x)
             self.maps[x.id] = x
             info["maps"] = {str(c): xm.id for xm in self.maps.values() for c in [getattr(xm, "kin_svd", None)] if c}
         self.push_maps()
@@ -1562,6 +1583,16 @@ class KineticMixin:
                 self.kinetic_open_run(R(k["run"]))
             except Exception as e:
                 errors.append(f"kinetic run {k['run']}: {type(e).__name__}: {e}")
+        if k.get("mixture"):                     # applied once the difference maps are there
+            mx = k["mixture"]
+            byname = lambda n: next((m.id for m in self.molecules.values() if m.name == n), None)  # noqa: E731
+            dark, light = byname(mx.get("dark")), byname(mx.get("light"))
+            if dark is None or light is None:
+                errors.append(f"kinetic mixture: no molecule {mx.get('dark') if dark is None else mx.get('light')}")
+            else:
+                self.kin["mix"] = {"dark": dark, "light": light, "alpha": float(mx.get("alpha", 0.1)),
+                                   "phases": bool(mx.get("phases")), "view": mx.get("view", "observed"),
+                                   "fcalc_map": None, "updated": None, "note": ""}
         self.push_kinetic()
         if k.get("compute", True) and self.kin["reference"] in self.kin["datasets"] and len(self.kin["datasets"]) > 1:
             if self.kin["phase_model"] is None and not self.molecules:
@@ -1591,4 +1622,8 @@ class KineticMixin:
             out["phase_model"] = self.molecules[k["phase_model"]].name
         if k["run"]:
             out["run"] = rel(k["run"]["path"])
+        mix = k["mix"]
+        if mix and mix["dark"] in self.molecules and mix["light"] in self.molecules:
+            out["mixture"] = {"dark": self.molecules[mix["dark"]].name, "light": self.molecules[mix["light"]].name,
+                              "alpha": mix["alpha"], "phases": mix["phases"], "view": mix["view"]}
         return out

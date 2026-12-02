@@ -330,6 +330,7 @@ class XMap:
             "series": self.series, "noise": self.noise, "dark_rms": self.dark_rms, "version": self.version,
             "kin": "series" if getattr(self, "kin_ds", None) is not None else "run" if getattr(self, "kin_run", False)
                    else "morph" if getattr(self, "kin_morph", False)
+                   else "fcalc" if getattr(self, "kin_fcalc", False)
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 

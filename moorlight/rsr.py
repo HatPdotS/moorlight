@@ -428,7 +428,7 @@ class RSRJob:
             c = calc - calc.mean()
             o = obs - obs.mean()
             cc = float((c * o).sum() / (c.norm() * o.norm() + 1e-12))
-        return {"diff_cc": cc, "diff_scale": float(torch.exp(self.logk))}
+        return {"diff_cc": cc, "diff_scale": float(torch.exp(self.logk.detach()))}
 
     def _update_nonbonded(self):
         if self.diff is not None:

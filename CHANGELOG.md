@@ -2,6 +2,14 @@
 
 ## 0.4.0 (unreleased)
 
+- **Mixed model** (Kinetic tab; `kinetic_mixture`, `kinetic_update_phases`, `kinetic_series_view`,
+  `kinetic_fcalc_map`, `kinetic_mixture_off`): dark + light molecule with a light fraction α, F_mix = F_dark +
+  α·KSCALE·(F_light − F_dark) on each data set's reflections. Re-phases the observed amplitudes (Update phases / Dark
+  phases), shows the delay series as observed, calc or residual, and makes an Fcalc map; New copy makes the light
+  molecule, difference refinement of it uses the dark as reference, the dark is drawn as lines. Saved with the session.
+- **Difference refinement against any map:** Δ on every map's row (and every map in the Δ map choice), not only maps
+  read as difference maps; Δ with the map target switches it to difference, Δ again stops. Recomputed or switched
+  kinetic maps keep their Δ / R role; the log names the Δ map a refinement uses.
 - **Morph map:** the morph frames are a map object (`kinetic_morph` / `kinetic_morph_off`), shown under the player
   and in the Maps list with the usual controls (●, level, blur, close), at the series level; the server-side
   mesh-only morph (`/api/morph/mesh`) is gone.
