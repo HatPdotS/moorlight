@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- **Kinetic data set list as maps:** a row's tick shows its difference map (unticked to start); ▸ opens the map's
+  controls and the data set's details; the list folds. **κ from half-sets** (`<name>_half1/_half2.mtz`) scales the
+  sigmas of every data set and the reference for levels, trace errors and the decomposition (option `kappa`).
+  The SVD tab is now **Decomp**, with one expandable section per method (SVD first).
 - **SVD tab:** singular value decomposition of the delay series or a kinetic run's observed or residual maps (whole
   cell, or near the labelled atoms), in noise units, against a simulated-noise reference with the shared dark's error;
   singular values, time courses and component maps in noise SD. *Hide all* next to the Maps heading (`hide_maps`).

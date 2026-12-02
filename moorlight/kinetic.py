@@ -13,7 +13,10 @@ both data files, the phase model's coordinates, the dictionaries and the options
 again and nothing else does.
 
 Levels of the series are in noise SD: each map's noise rms from SIGdF (times the weight) by Parseval, so one level
-is the same significance at every delay. A trace is the mean of a map in a sphere at a site, in the same noise SD,
+is the same significance at every delay. Merged sigmas are often too small; when a data set's random half-set merges
+lie next to it (``<name>_half1.mtz`` / ``<name>_half2.mtz``), the factor kappa^2 on its variance is measured from them
+and the noise (levels, trace errors, the decomposition's noise reference) uses sigma x kappa, per data set and for the
+reference, as the protocol's Coot sessions do. A trace is the mean of a map in a sphere at a site, in the same noise SD,
 with the error of that sphere mean from SIGdF (the sphere's transform per reflection), for every map of the series.
 """
 from __future__ import annotations
@@ -230,6 +233,45 @@ def sphere_noise(mtz, sig, radius):
 
 
 # ------------------------------------------------------------------------------------------------ TorchRef
+def _hkl_key(h):
+    h = np.asarray(h, dtype=np.int64)
+    return ((h[:, 0] + 512) * 1024 + h[:, 1] + 512) * 1024 + h[:, 2] + 512
+
+
+def kappa2_halves(full, half1, half2, columns):
+    """Factor on the variance of a merge's sigmas from its two random halves: the mean chi^2 per reflection of the
+    halves' difference over their sigmas, after each half is put on the full merge's scale (one factor, inverse-variance
+    weighted) and the scale, resolution-trend and pedestal directions are removed from the difference."""
+    f, _, sig = columns.replace(",", "/").partition("/")
+    mf = gemmi.read_mtz_file(full)
+    kf = _hkl_key(mf.make_miller_array())
+    R = np.asarray(mf.column_with_label(f), dtype=float)
+    halves = []
+    for path in (half1, half2):
+        m = gemmi.read_mtz_file(path)
+        k = _hkl_key(m.make_miller_array())
+        order = np.argsort(k)
+        pos = np.searchsorted(k, kf, sorter=order)
+        pos = np.clip(pos, 0, len(k) - 1)
+        idx = order[pos]
+        found = k[idx] == kf
+        F = np.where(found, np.asarray(m.column_with_label(f), dtype=float)[idx], np.nan)
+        S = np.where(found, np.asarray(m.column_with_label(sig), dtype=float)[idx], np.nan)
+        halves.append((F, S))
+    (F1, S1), (F2, S2) = halves
+    ok = np.isfinite(R) & np.isfinite(F1) & np.isfinite(F2) & (S1 > 0) & (S2 > 0)
+    R, F1, S1, F2, S2 = R[ok], F1[ok], S1[ok], F2[ok], S2[ok]
+    k1 = (F1 * R / S1 ** 2).sum() / (F1 ** 2 / S1 ** 2).sum()
+    k2 = (F2 * R / S2 ** 2).sum() / (F2 ** 2 / S2 ** 2).sum()
+    d, vh = k1 * F1 - k2 * F2, (k1 * S1) ** 2 + (k2 * S2) ** 2
+    s2 = mf.cell.calculate_1_d2_array(np.asarray(mf.make_miller_array(), dtype=np.int32)[ok])
+    B = np.stack([R, R * s2, np.ones_like(R)], 1)                 # scale, resolution trend, pedestal
+    w = 1 / vh
+    coef = np.linalg.lstsq(B * np.sqrt(w)[:, None], d * np.sqrt(w), rcond=None)[0]
+    res = d - B @ coef
+    return float(np.mean(res ** 2 / vh))
+
+
 def compute_difference(ref_path, ref_cols, path, cols, model_path, cifs, d_min, solvent, out_mtz):
     """TorchRef's difference map of one data set against the reference (``torchref.difference-map`` without a light
     model): writes out_mtz and returns the dark model's R-factors."""
@@ -322,7 +364,7 @@ class KineticMixin:
     def _kinetic_init(self):
         self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
                     "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
-                    "job": None, "trace": None, "trace_source": None, "run": None, "svd": None}
+                    "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": True}
         self._svd = None
         self._kin_thread = None
 
@@ -334,7 +376,7 @@ class KineticMixin:
         job = dict(k["job"]) if k["job"] else None
         if job:
             job.pop("cancel", None)
-        return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": k["reference"],
+        return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": k["reference"], "kappa": k["kappa"],
                 "phase_model": k["phase_model"], "weight": k["weight"], "d_min": k["d_min"], "solvent": k["solvent"],
                 "level": k["level"], "radius": k["radius"], "fit": k["fit"],
                 "series": [{"dataset": x.kin_ds, "map": x.id, "delay": self.kin["datasets"][x.kin_ds]["delay"],
@@ -349,7 +391,8 @@ class KineticMixin:
     def _ds_info(self, d):
         return {"id": d["id"], "name": d["name"], "file": self._origin(d["path"]), "columns": d["columns"],
                 "delay": d["delay"], "delay_text": fmt_delay(d["delay"]) if d["delay"] is not None else "",
-                "use": d["use"], "reference": d["id"] == self.kin["reference"],
+                "use": d["use"], "reference": d["id"] == self.kin["reference"], "kappa2": d.get("kappa2"),
+                "kappa2_source": d.get("kappa2_source"),
                 "map": next((x.id for x in self.maps.values() if getattr(x, "kin_ds", None) == d["id"]), None)}
 
     def _datasets(self):
@@ -532,10 +575,14 @@ class KineticMixin:
               "d_min": ("number", "resolution cut-off (Å); 0 for all data"), "solvent": ("boolean", ""),
               "level": ("number", "series level in noise SD"), "radius": ("number", "trace sphere radius (Å)"),
               "fit": ("string", f"trace fit: {', '.join(FITS)}"),
-              "trace_source": ("string", "traces from the delay series or from the kinetic run")})
+              "trace_source": ("string", "traces from the delay series or from the kinetic run"),
+              "kappa": ("boolean", "scale the sigmas by kappa from the data sets' half-set merges (default true)")})
     def kinetic_options(self, phase_model=None, weight=None, d_min=None, solvent=None, level=None, radius=None, fit=None,
-                        trace_source=None):
+                        trace_source=None, kappa=None):
         k = self.kin
+        if kappa is not None and bool(kappa) != k["kappa"]:
+            k["kappa"] = bool(kappa)
+            self._apply_kappa()
         if trace_source is not None:
             if trace_source not in ("series", "run"):
                 raise ValueError("trace_source must be series or run")
@@ -607,6 +654,7 @@ class KineticMixin:
         ref_digest = _digest(ref["path"])
 
         def run():
+            kd = self._kappa2(ref)
             for d in todo:
                 if job["cancel"]:
                     break
@@ -629,7 +677,7 @@ class KineticMixin:
                                        "data": self._origin(d["path"]), "columns": d["columns"],
                                        "phase_model": final, "dictionaries": opts["cifs"], "d_min": opts["d_min"],
                                        "bulk_solvent": opts["solvent"], "torchref": tr_version, **r}, fh, indent=1)
-                    self._add_series_map(d, out, opts["weight"])
+                    self._add_series_map(d, out, opts["weight"], self._kappa2(d), kd)
                 except Exception as e:
                     job["failed"].append(f"{d['name']}: {type(e).__name__}: {e}")
                 job["done"] += 1
@@ -637,8 +685,12 @@ class KineticMixin:
             job["running"] = False
             job["current"] = None
             took = time.time() - job["started"]
+            known = [d for d in todo if d.get("kappa2")]
+            kap = (f"; κ² from half-sets: reference {kd:.2f}, data sets {min(d['kappa2'] for d in known):.2f} to "
+                   f"{max(d['kappa2'] for d in known):.2f}" if kd and known else
+                   "; no half-set merges found: sigmas as given" if not known else "")
             job["message"] = (f"{job['done'] - len(job['failed'])} of {job['total']} difference maps "
-                              f"({job['cached']} from the cache) in {took:.0f} s"
+                              f"({job['cached']} from the cache) in {took:.0f} s{kap}"
                               + (" (cancelled)" if job["cancel"] else "")
                               + (f"; failed: {'; '.join(job['failed'])}" if job["failed"] else ""))
             with self.lock:                      # nothing is shown until a delay is picked
@@ -666,10 +718,64 @@ class KineticMixin:
             self.kin["job"]["cancel"] = True
         return "ok"
 
+    def _halves(self, d):
+        """The data set's half-set merges (<name>_half1.mtz, <name>_half2.mtz next to it), fetched if remote; None."""
+        if d.get("halves") is None:
+            origin = self._origin(d["path"])
+            stem = origin[:-4] if origin.lower().endswith(".mtz") else origin
+            out = []
+            for tag in ("_half1", "_half2"):
+                p = stem + tag + ".mtz"
+                try:
+                    out.append(self._input(p) if self.remotes.is_remote(p) else (p if os.path.exists(p) else None))
+                except Exception:
+                    out.append(None)
+            d["halves"] = out if all(out) else []
+        return d["halves"] or None
+
+    def _kappa2(self, d):
+        """kappa^2 of a data set: given (manifest / command), else from its half-set merges, else None."""
+        if d.get("kappa2_source") == "set":
+            return d["kappa2"]
+        if d.get("kappa2") is None:
+            h = self._halves(d)
+            if h:
+                try:
+                    d["kappa2"], d["kappa2_source"] = kappa2_halves(d["path"], h[0], h[1], d["columns"]), "halves"
+                except Exception as e:
+                    d["kappa2"], d["kappa2_source"] = None, f"failed: {e}"
+        return d.get("kappa2")
+
+    def _noise_factor(self, x):
+        """kappa^2 of a series map: (kappa_l^2 sigma_l^2 + kappa_d^2 sigma_d^2) / (sigma_l^2 + sigma_d^2), median over
+        the reflections (as the protocol's Coot sessions); 1 with kappa off or not known."""
+        if not self.kin["kappa"]:
+            return 1.0
+        kl, kd = getattr(x, "kappa_l", None), getattr(x, "kappa_d", None)
+        if kl is None and kd is None:
+            return 1.0
+        kl, kd = kl or 1.0, kd or 1.0
+        mtz = gemmi.read_mtz_file(x.path)
+        sl = np.asarray(mtz.column_with_label("SIGFo_light"), dtype=float)
+        sd = np.asarray(mtz.column_with_label("SIGFo_dark"), dtype=float)
+        ok = np.isfinite(sl) & np.isfinite(sd) & (sl ** 2 + sd ** 2 > 0)
+        return float(np.median((kl * sl[ok] ** 2 + kd * sd[ok] ** 2) / (sl[ok] ** 2 + sd[ok] ** 2)))
+
+    def _apply_kappa(self):
+        """The series maps' noise after a change of the kappa option (levels in noise SD follow)."""
+        for x in self._series_all():
+            x.kappa2 = self._noise_factor(x)
+            x.noise = x.noise_sigmas * np.sqrt(x.kappa2)
+        self._apply_level()
+        self.push_maps()
+
+    def _series_all(self):
+        return [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]]
+
     def _series_name(self, d):
         return f"Δ {fmt_delay(d['delay'])} · {d['name']}" if d["delay"] is not None else f"Δ {d['name']}"
 
-    def _add_series_map(self, d, mtz_path, weight):
+    def _add_series_map(self, d, mtz_path, weight, kl=None, kd=None):
         mtz = gemmi.read_mtz_file(mtz_path)
         f = "dF" if weight == "none" else f"dF*{weight}"
         sig = "SIGdF" if weight == "none" else f"SIGdF*{weight}"
@@ -678,8 +784,11 @@ class KineticMixin:
         x.path = mtz_path
         x.kin_ds = d["id"]
         x.series = True
-        x.noise = _rms_estimate(mtz, sig)
         x.sig = sig
+        x.kappa_l, x.kappa_d = kl, kd
+        x.noise_sigmas = _rms_estimate(mtz, sig)
+        x.kappa2 = self._noise_factor(x)
+        x.noise = x.noise_sigmas * np.sqrt(x.kappa2)
         x.visible = False
         with self.lock:
             for old in [o for o in self.maps.values() if getattr(o, "kin_ds", None) == d["id"]]:
@@ -799,7 +908,7 @@ class KineticMixin:
                 continue
             v = sphere_mean(xm, p, r)
             mtz = gemmi.read_mtz_file(xm.path)
-            e = sphere_noise(mtz, xm.sig, r)
+            e = sphere_noise(mtz, xm.sig, r) * np.sqrt(getattr(xm, "kappa2", 1.0) or 1.0)
             rows.append({"dataset": d["id"], "name": d["name"], "delay": d["delay"], "value": v / xm.noise,
                          "error": e / xm.noise, "map": xm.id})
         if not rows:
@@ -1064,8 +1173,11 @@ class KineticMixin:
             w = None if self.kin["weight"] == "none" else self.kin["weight"]
             for x in self._series():
                 d = self.kin["datasets"][x.kin_ds]
+                on = self.kin["kappa"]
                 rows.append(dict(name=d["name"], delay=d["delay"], mtz=x.path, f="dF", w=w, sl="SIGFo_light",
-                                 sd="SIGFo_dark", phi="PHDELWT", dark="reference", experiment=None))
+                                 sd="SIGFo_dark", phi="PHDELWT", dark="reference", experiment=None,
+                                 kl=(getattr(x, "kappa_l", None) or 1.0) if on else 1.0,
+                                 kd=(getattr(x, "kappa_d", None) or 1.0) if on else 1.0))
         else:
             run = self.kin["run"]
             if not run:
@@ -1115,8 +1227,8 @@ class KineticMixin:
             col = lambda c: np.asarray(m.column_with_label(c), dtype=float)[idx]  # noqa: E731
             cols["f"].append(col(r["f"]))
             cols["w"].append(col(r["w"]) if r["w"] else np.ones(len(idx)))
-            cols["sl"].append(col(r["sl"]))
-            cols["sd"].append(col(r["sd"]))
+            cols["sl"].append(col(r["sl"]) * np.sqrt(r.get("kl", 1.0)))       # sigmas times kappa (run data: 1)
+            cols["sd"].append(col(r["sd"]) * np.sqrt(r.get("kd", 1.0)))
             if phi is None:
                 phi = col(r["phi"])
                 hkl = np.asarray(m.make_miller_array(), dtype=np.int32)[idx]
@@ -1258,7 +1370,7 @@ class KineticMixin:
                                         columns=k.get("columns"))
             errors += [f"kinetic data set {m}" for m in res["errors"]]
             for e in ds:
-                if e.get("reference") or e.get("use") is False or e.get("columns"):
+                if e.get("reference") or e.get("use") is False or e.get("columns") or e.get("kappa2") is not None:
                     try:
                         d = self._ds(R(e["path"]))
                     except ValueError:
@@ -1267,6 +1379,8 @@ class KineticMixin:
                         d["columns"] = e["columns"].replace(",", "/")
                     if e.get("use") is False:
                         d["use"] = False
+                    if e.get("kappa2") is not None:
+                        d["kappa2"], d["kappa2_source"] = float(e["kappa2"]), "set"
                     if e.get("reference"):
                         ref_name = d["id"]
         if k.get("reference") is not None:
@@ -1285,7 +1399,7 @@ class KineticMixin:
                 if m is None:
                     m = self.molecules[self.load_model(p)["mol"]]
             self.kin["phase_model"] = m.id
-        opts = {key: k[key] for key in ("weight", "d_min", "solvent", "level", "radius", "fit") if key in k}
+        opts = {key: k[key] for key in ("weight", "d_min", "solvent", "level", "radius", "fit", "kappa") if key in k}
         if opts:
             self.kinetic_options(**opts)
         if k.get("run"):
@@ -1304,7 +1418,7 @@ class KineticMixin:
         k = self.kin
         if not k["datasets"] and not k["run"]:
             return None
-        out = {"datasets": [], "weight": k["weight"], "solvent": k["solvent"], "level": k["level"],
+        out = {"datasets": [], "weight": k["weight"], "solvent": k["solvent"], "level": k["level"], "kappa": k["kappa"],
                "radius": k["radius"], "fit": k["fit"]}
         if k["d_min"]:
             out["d_min"] = k["d_min"]
@@ -1314,6 +1428,8 @@ class KineticMixin:
                 e["reference"] = True
             if not d["use"]:
                 e["use"] = False
+            if d.get("kappa2_source") == "set":
+                e["kappa2"] = d["kappa2"]
             out["datasets"].append(e)
         if k["phase_model"] in self.molecules:
             out["phase_model"] = self.molecules[k["phase_model"]].name

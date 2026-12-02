@@ -222,11 +222,13 @@ body.preview #labels { display: none; }
 
 /* Kinetic tab */
 .kin-row { gap: 4px; }
-.kin-row .kin-name { flex: 1; min-width: 60px; }
-.kin-row .kin-delay { width: 74px; text-align: right; }
-.kin-row .kin-map { width: 1.1em; text-align: center; color: #4fd0ff; cursor: pointer; }
-.kin-row.kin-ref .kin-name { color: var(--accent); }
-.kin-row button { padding: 1px 6px; }
+.kin-row .kin-dl { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 58px; text-align: right; }
+.kin-row.kin-ref .name { color: var(--accent); }
+.kin-row.kin-unused .name { color: var(--muted); }
+.kin-row .kin-exp, h3 .fold { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
+.kin-detail { margin: 0 0 4px 18px; padding-left: 6px; border-left: 2px solid var(--border); }
+.kin-detail .kin-name { flex: 1; min-width: 60px; }
+.kin-detail .kin-delay { width: 74px; text-align: right; }
 .kin-more { cursor: pointer; padding: 3px 0; }
 #kin-job { min-height: 1.3em; white-space: pre-wrap; }
 #kin-current { font-variant-numeric: tabular-nums; }
@@ -249,3 +251,8 @@ h3.h3-row button { text-transform: none; letter-spacing: 0; font-size: 11px; pad
 #svd-scree svg, #svd-courses svg { display: block; margin: 4px 0 0; }
 #svd-comps .item .name { white-space: normal; font-variant-numeric: tabular-nums; }
 #svd-comps .svd-comp { margin: 8px 0 1px; font-variant-numeric: tabular-nums; }
+.kin-detail .kin-kap { flex-basis: 100%; overflow-wrap: anywhere; }
+details.decomp { border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px 6px; margin: 6px 0; background: var(--panel); }
+details.decomp > summary { cursor: pointer; font-weight: 600; padding: 4px 0; color: var(--text); }
+details.decomp > summary .hint { font-weight: normal; margin-left: 4px; }
+details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }

@@ -154,8 +154,16 @@ traces of a site against delay, and a view of a kinetic refinement run.
   weighted by TorchRef's W_InVa or W_Q (or not). The scaler's bulk-solvent term can be switched off (crystals whose
   voids are modelled atom by atom). Results are cached in `<workdir>/.moorlight/kinetic/`; unchanged inputs are not
   computed again.
+- **Data set list**: every row is its difference map: the tick shows it as in the Maps list (all unticked to start),
+  ▸ opens the map's controls and the data set's name, delay, whether it is in the series / traces / decomposition,
+  its κ² and removal; the heading folds the list.
 - **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The level is in noise SD
   (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
+- **κ from half-sets**: merged sigmas are often too small. When `<name>_half1.mtz` / `<name>_half2.mtz` lie next to a
+  data set (and the reference), κ² is measured from them (χ² of the halves' difference, scale, resolution trend and
+  pedestal removed) and every noise (levels, trace errors, the decomposition's reference) uses σ × κ, per data set and
+  for the reference. On the 40k scan states this reproduces the noise and the 4 SD levels of the protocol's Coot
+  sessions to 1 %. A manifest can give `kappa2` per data set instead.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
@@ -164,7 +172,8 @@ traces of a site against delay, and a view of a kinetic refinement run.
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef
   phases), with the explained share of the signal. A trace from the run plots observed against model.
 
-- **SVD** (side tab, or SVD in the Kinetic ribbon): singular value decomposition of the delay series or of a run's
+- **Decomp** (side tab, or Decomp in the Kinetic ribbon): one expandable section per method, so far **SVD**:
+  singular value decomposition of the delay series or of a run's
   observed or residual maps, whole cell or only the density near the labelled atoms, each map in its own noise units.
   The singular values are compared with the same SVD of simulated errors drawn from the maps' sigmas (the shared dark's
   error included), scaled so its trailing half matches the data; the scale says whether the sigmas are too small. Time

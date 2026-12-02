@@ -652,6 +652,7 @@ function setMaps(list, refinementMap) {
   }
   applyMapVisibility();
   renderMapList();
+  if (typeof renderKinDatasets === "function" && KIN.st) renderKinDatasets();
   scheduleContour(true);
 }
 // mesh contours are drawn in Mesh style only (Slice style shows the map on the slice plane instead)
@@ -1927,9 +1928,9 @@ function mapItem(id, m, owner) {
     const rbtn = div.querySelector("span[title^='refinement map']");
     const dbtn = div.querySelector("span[title^='difference map']");
     if (dbtn) dbtn.onclick = () => cmd("set_refinement_options", { diff_map: id });
-    radio.onchange = () => { S.scrollMap = id; pushView(); renderMapList(); renderSvd(); };
+    radio.onchange = () => { S.scrollMap = id; pushView(); mapPanelsChanged(null); };
     cb.onchange = () => { i.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
-      if (owner !== "list") renderMapList(); else renderSvd(); };
+      mapPanelsChanged(owner); };
     rbtn.onclick = () => cmd("set_map", { map_id: id, refinement_map: true });
     const lvl = document.createElement("div");
     lvl.className = "lvl";
@@ -2666,7 +2667,8 @@ $("#slice-atoms").addEventListener("click", async () => {
 // The Kinetic tab: data sets along a delay axis (one is the reference), TorchRef difference maps of each against it
 // (server: kinetic.py), the delay series of those maps (one shown at a time, one level in noise SD for all), and a
 // site trace: the series maps' mean in a sphere at a clicked atom against delay, with a fit.
-const KIN = { st: null, playing: false, logX: false, draft: new Map() };
+const KIN = { st: null, playing: false, logX: false, draft: new Map(), open: new Set(), folded: false };
+try { KIN.folded = localStorage.getItem("moorlight.kinFolded") === "1"; } catch {}
 try { KIN.logX = localStorage.getItem("moorlight.kinLog") === "1"; } catch {}
 function fmtDelay(ps) {
   if (ps == null || !Number.isFinite(ps)) return "–";
@@ -2684,27 +2686,58 @@ function setKinetic(st) {
   KIN.st = st;
   renderKinetic();
 }
-function renderKinetic() {
+// Data sets: every row is its difference map. The tick shows or hides the map as in the Maps list (unticked to
+// start); ▸ opens the map's controls (level, blur, close) and the data set's name, delay, whether it is in the series,
+// traces and SVD, and removal. The whole list folds away from its heading.
+function renderKinDatasets() {
   const st = KIN.st;
   if (!st) return;
-  // data sets
   const box = $("#kin-ds");
+  for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "kin");
+  $("#kin-ds-toggle").textContent = KIN.folded ? "▸" : "▾";
+  $("#kin-ds-toggle").setAttribute("aria-expanded", String(!KIN.folded));
+  $("#kin-ds-count").textContent = st.datasets.length ? `${st.datasets.length}` : "";
+  box.classList.toggle("hidden", KIN.folded);
+  $("#kin-ds-actions").classList.toggle("hidden", KIN.folded);
+  if (KIN.folded) return;
   const focused = document.activeElement?.closest?.("#kin-ds") ? document.activeElement.dataset.key : null;
   box.innerHTML = st.datasets.length ? "" : `<div class="hint">No data sets yet: Add data… (MTZs with F/SIGF, one per delay, and the dark).</div>`;
   for (const d of st.datasets) {
+    const m = d.map != null ? S.maps.get(d.map) : null;
+    const open = KIN.open.has(d.id);
     const row = document.createElement("div");
-    row.className = "item kin-row" + (d.reference ? " kin-ref" : "");
-    row.innerHTML = `<input type="radio" name="kin-ref" title="reference (dark): every difference map is against it" ${d.reference ? "checked" : ""}>` +
-      `<input type="checkbox" title="used for difference maps" ${d.use ? "checked" : ""} ${d.reference ? "disabled" : ""}>` +
-      `<input class="kin-name" spellcheck="false" data-key="n${d.id}">` +
+    row.className = "item kin-row" + (d.reference ? " kin-ref" : "") + (d.use ? "" : " kin-unused");
+    row.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Hide" : "Show"} this map's controls and the data set's details">${open ? "▾" : "▸"}</button>` +
+      `<input type="checkbox" ${m?.info.visible ? "checked" : ""} ${m ? "" : "disabled"} title="${m ? "show its difference map" : d.reference ? "the reference has no difference map" : "no difference map yet: Compute difference maps"}">` +
+      `<input type="radio" name="kin-ref" title="reference (dark): every difference map is against it" ${d.reference ? "checked" : ""}>` +
+      `<span class="name"></span><span class="kin-dl"></span>`;
+    const [exp] = row.querySelectorAll("button");
+    const [cb, radio] = row.querySelectorAll("input");
+    row.querySelector(".name").textContent = d.name + (d.reference ? "  (reference)" : d.use ? "" : "  (not in series)");
+    row.querySelector(".name").title = `${d.file} (${d.columns})`;
+    row.querySelector(".kin-dl").textContent = d.delay_text;
+    exp.onclick = () => { if (KIN.open.has(d.id)) KIN.open.delete(d.id); else KIN.open.add(d.id); renderKinDatasets(); };
+    if (m) cb.onchange = () => {
+      m.info.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
+      mapPanelsChanged("kin");
+    };
+    radio.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), reference: true });
+    box.appendChild(row);
+    if (!open) continue;
+    const det = document.createElement("div");
+    det.className = "kin-detail";
+    if (m) det.appendChild(mapItem(d.map, m, "kin"));
+    const f = document.createElement("div");
+    f.className = "row";
+    f.innerHTML = `<input class="kin-name" spellcheck="false" data-key="n${d.id}" title="name">` +
       `<input class="kin-delay" spellcheck="false" placeholder="delay" title="delay: 3.5 ps, 500 fs, 2 ns or a number in ps" data-key="d${d.id}">` +
-      `<span class="kin-map" title="${d.map ? "show its difference map" : "no difference map yet"}">${d.map ? "Δ" : ""}</span>` +
-      `<button title="Remove this data set">×</button>`;
-    const [radio, use, name, delay] = row.querySelectorAll("input");
+      `<label title="in the delay series, the traces and the SVD"><input type="checkbox" ${d.use ? "checked" : ""} ${d.reference ? "disabled" : ""}> in series</label>` +
+      `<button title="Remove this data set and its difference map">Remove</button>` +
+      `<span class="hint kin-kap">${d.kappa2 != null ? `κ² ${d.kappa2.toFixed(2)} (${d.kappa2_source === "set" ? "given" : "half-sets"})`
+        : d.kappa2_source?.startsWith("failed") ? `κ² not measured: ${escHtml(d.kappa2_source)}` : "no half-sets: sigmas as given"} · ${escHtml(d.file)}</span>`;
+    const [name, delay, use] = f.querySelectorAll("input");
     name.value = KIN.draft.get(`n${d.id}`) ?? d.name;
     delay.value = KIN.draft.get(`d${d.id}`) ?? d.delay_text;
-    name.title = `${d.file} (${d.columns})`;
-    radio.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), reference: true });
     use.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), use: use.checked });
     const commit = (inp, key, arg) => {
       inp.addEventListener("input", () => KIN.draft.set(key, inp.value));
@@ -2712,19 +2745,30 @@ function renderKinetic() {
         if (!KIN.draft.has(key)) return;
         const v = KIN.draft.get(key);
         KIN.draft.delete(key);
-        cmd("kinetic_set_data", { dataset: String(d.id), [arg]: v }).catch(() => renderKinetic());
+        cmd("kinetic_set_data", { dataset: String(d.id), [arg]: v }).catch(() => renderKinDatasets());
       };
       inp.addEventListener("change", go);
-      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { KIN.draft.delete(key); renderKinetic(); } });
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { KIN.draft.delete(key); renderKinDatasets(); } });
     };
     commit(name, `n${d.id}`, "name");
     commit(delay, `d${d.id}`, "delay");
-    const mapBtn = row.querySelector(".kin-map");
-    if (d.map) mapBtn.onclick = () => { const i = st.series.findIndex((s) => s.map === d.map); if (i >= 0) kinGo({ index: i }); };
-    row.querySelector("button").onclick = () => cmd("kinetic_remove_data", { datasets: [String(d.id)] });
-    box.appendChild(row);
+    f.querySelector("button").onclick = () => cmd("kinetic_remove_data", { datasets: [String(d.id)] });
+    det.appendChild(f);
+    box.appendChild(det);
   }
   if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus();
+}
+// a map was shown, hidden or its ● changed in one panel: redraw every panel that lists it (the same map can have
+// controls in two places of one panel, e.g. a data set's row and its open details)
+function mapPanelsChanged() {
+  renderMapList();
+  renderSvd();
+  renderKinDatasets();
+}
+function renderKinetic() {
+  const st = KIN.st;
+  if (!st) return;
+  renderKinDatasets();
   // options
   const ms = $("#kin-model");
   ms.innerHTML = [...S.mols.values()].map((m) => `<option value="${m.data.id}">${m.data.id}: ${escHtml(m.data.name)}</option>`).join("") ||
@@ -2734,6 +2778,7 @@ function renderKinetic() {
   $("#kin-weight").value = st.weight;
   if (document.activeElement !== $("#kin-dmin")) $("#kin-dmin").value = st.d_min ?? "";
   $("#kin-solvent").checked = !!st.solvent;
+  $("#kin-kappa").checked = !!st.kappa;
   if (document.activeElement !== $("#kin-level")) $("#kin-level").value = st.level;
   if (document.activeElement !== $("#kin-radius")) $("#kin-radius").value = st.radius;
   $("#kin-fit").value = st.fit;
@@ -3004,6 +3049,15 @@ $("#svd-run").onclick = async () => {
   try { await cmd("kinetic_svd", args); $("#svd-msg").textContent = ""; } catch (e) { $("#svd-msg").textContent = e.message; }
 };
 $("#btn-kin-svd").onclick = () => showSideTab("svd");
+// Decomp tab: one expandable section per method; which ones are open is remembered per browser
+document.querySelectorAll("#tab-svd details.decomp").forEach((det) => {
+  const key = `moorlight.decomp.${det.dataset.key}`;
+  try { const v = localStorage.getItem(key); if (v) det.open = v === "open"; } catch {}
+  det.addEventListener("toggle", () => {
+    try { localStorage.setItem(key, det.open ? "open" : "closed"); } catch {}
+    if (det.open && det.dataset.key === "svd") renderSvd();
+  });
+});
 new ResizeObserver(() => { renderKinPlot(); renderRun(); }).observe($("#kin-plot"));
 new ResizeObserver(() => renderSvd()).observe($("#svd-scree"));
 $("#kin-run-open").onclick = () => openDialog("run");
@@ -3018,6 +3072,7 @@ $("#kin-model").onchange = (e) => e.target.value && cmd("kinetic_options", { pha
 $("#kin-weight").onchange = (e) => cmd("kinetic_options", { weight: e.target.value });
 $("#kin-dmin").onchange = (e) => cmd("kinetic_options", { d_min: +e.target.value || 0 });
 $("#kin-solvent").onchange = (e) => cmd("kinetic_options", { solvent: e.target.checked });
+$("#kin-kappa").onchange = (e) => cmd("kinetic_options", { kappa: e.target.checked });
 $("#kin-level").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { level: +e.target.value });
 $("#kin-radius").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { radius: +e.target.value });
 $("#kin-fit").onchange = async (e) => { await cmd("kinetic_options", { fit: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
@@ -3044,6 +3099,11 @@ $("#btn-kin-panel").onclick = () => showSideTab("kinetic");
 $("#btn-maps-hide").onclick = () => cmd("hide_maps").then(() => status("all maps hidden")).catch(() => {});
 $("#kin-trace").onclick = () => setTool("trace");
 $("#kin-add").onclick = () => openDialog("data");
+$("#kin-ds-toggle").onclick = () => {
+  KIN.folded = !KIN.folded;
+  try { localStorage.setItem("moorlight.kinFolded", KIN.folded ? "1" : "0"); } catch {}
+  renderKinDatasets();
+};
 $("#btn-kin-add").onclick = () => openDialog("data");
 
 // ------------------------------------------------------------------- start
