@@ -1061,6 +1061,9 @@ class KineticMixin:
     def _apply_level(self):
         for x in self._kin_maps():           # series and run maps; decomposition modes keep their own level
             self._set_level(x)
+        for x in self.maps.values():         # a mixed model's Δcalc / residual: the same level as the observed
+            if getattr(x, "kin_refmap", None) in ("dcalc", "residual"):
+                self._set_level(x)
 
     def _show_index(self, series, i):
         for j, x in enumerate(series):

@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- Refine: **Δobs, Δcalc, Residual, Fcalc** and the extrapolated maps are maps of their own for the chosen group and data
+  set (`kinetic_target_maps`), listed in the Refine section with the map controls; Δcalc (was "Calc") and the
+  residual share the observed map's level in noise SD and follow the mixed model. A data set's own map has no ×
+  (it went too easily; it goes with its data set).
 - **Extrapolated maps** (Refine: Extrapolated map, `kinetic_extrapolate`): TorchRef's extrapolated light-state maps
   (shrunk FWT, phased, scalar) for a group's data set at a light's fraction, cached.
 - Refine: the subset is optional (unticked: every atom of the unfrozen components; `subset` defaults to all).

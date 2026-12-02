@@ -2159,6 +2159,7 @@ function renderMapList() {
   else { const d = [...S.maps.values()].find((m) => m.info.kind === "diff" && m.info.visible); if (d) sel.value = d.info.id; }
   renderSliceMapUI();
   renderMorphMap();
+  if (KIN.st) renderRefineMaps();
   if (KIN.st) kinCurrentText();
 }
 // the morph map (while morphing) also gets its controls under the delay series player
@@ -2188,11 +2189,12 @@ function mapItem(id, m, owner) {
       `<span title="${S.rsrSettings?.diff_map === id ? "the Δ map of real-space difference refinement; click to stop using it"
         : "refine against this map in real space with the difference target (the model's light − dark density fitted to it)"}" style="cursor:pointer;color:${S.rsrSettings?.diff_map === id ? "#4fd0ff" : "#444"}">Δ</span>` +
       `<button type="button" class="blur-toggle" aria-expanded="false">B</button>` +
-      `<button title="Close">×</button>`;
+      (i.kin === "series" ? "" : `<button title="Close">×</button>`);     // a data set's map goes with its data set
     const nm = div.querySelector(".name");
     nm.textContent = `[${id}] ${i.name}`;
     nm.title = `${i.source}: ${i.f} / ${i.phi}`;
-    div.querySelector("button[title='Close']").onclick = () => cmd("close_map", { map_id: id });
+    const closeBtn = div.querySelector("button[title='Close']");
+    if (closeBtn) closeBtn.onclick = () => cmd("close_map", { map_id: id });
     const [radio, cb] = div.querySelectorAll("input");
     const rbtn = div.querySelector("span[title^='refinement map']");
     const dbtn = div.querySelector("span[title^='the Δ map'], span[title^='refine against this map']");
@@ -2310,7 +2312,7 @@ function updateLevelUI(m, source = null) {
 let kinLevelTimer = null;
 function kinLevelFollow(m) {
   const st = KIN.st, i = m.info;
-  if (!st || !["series", "run", "morph", "combo"].includes(i.kin)) return;
+  if (!st || !(["series", "run", "morph", "combo"].includes(i.kin) || (i.kin === "refmap" && i.kind === "diff"))) return;
   const unit = st.scale === "rms" ? i.rms : st.scale === "dark" ? (i.dark_rms || i.noise) : (i.noise || i.rms);
   if (!(unit > 0)) return;
   clearTimeout(kinLevelTimer);
@@ -3256,12 +3258,8 @@ function renderRefine() {
   const subOn = $("#kin-ref-sub-on").checked;
   $("#kin-ref-subset").disabled = !subOn;
   $("#kin-ref-radius").disabled = !subOn || $("#kin-ref-subset").value !== "near";
-  const view = g?.mix_view || "observed";
-  document.querySelectorAll("#kin-view button").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.view === view));
-    b.disabled = (!eff && b.dataset.view !== "observed") || !dss.length;
-  });
-  $("#kin-fcalc").disabled = !eff || !dss.length;
+  $("#kin-rm-obs").disabled = !dss.length;
+  for (const id of ["#kin-rm-dcalc", "#kin-rm-res", "#kin-rm-fcalc"]) $(id).disabled = !eff || !dss.length;
   const el = $("#kin-ext-light");
   if (document.activeElement !== el) {
     const prev = el.value;
@@ -3273,6 +3271,28 @@ function renderRefine() {
   $("#kin-ext-msg").textContent = st.extrap?.message || "";
   $("#kin-ref-sum").textContent = r ? (running ? `running ${r.block || 0}/${r.blocks || "?"}` : pending ? "to accept or reject" : "") : "";
   $("#kin-ref-msg").textContent = r?.message || "";
+  renderRefineMaps();
+}
+// the target data set of Refine: the one chosen, else the group's at its pointer (a group not current: its first)
+function refDataset() {
+  const st = KIN.st, g = refGroup();
+  if (!st || !g) return null;
+  const dss = st.datasets.filter((d) => d.group === g.id && !d.reference && d.map != null);
+  return dss.find((d) => String(d.id) === String(REF.ds))
+    || (g.current && st.index != null ? dss.find((d) => d.map === st.series[st.index]?.map) : null) || dss[0] || null;
+}
+// Refine's maps as map rows (Maps list controls): the data set's Δobs and its Δcalc, residual, Fcalc and extrapolated maps
+function renderRefineMaps() {
+  const box = $("#kin-ref-maps");
+  if (!box) return;
+  for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "ref");
+  box.innerHTML = "";
+  const d = refDataset();
+  if (!d) return;
+  const order = { series: 0, dcalc: 1, residual: 2, fcalc: 3, extrap: 4 };
+  const rows = [...S.maps.entries()].filter(([id, m]) => id === d.map || m.info.target_ds === d.id)
+    .sort((a, b) => (order[a[1].info.refmap || a[1].info.kin] ?? 9) - (order[b[1].info.refmap || b[1].info.kin] ?? 9));
+  for (const [id, m] of rows) box.appendChild(mapItem(id, m, "ref"));
 }
 async function mixCmd(name, args, busy) {
   if (busy) status(busy);
@@ -3885,7 +3905,7 @@ $("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.tar
 document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
 $("#kin-ref-subset").onchange = () => renderRefine();
 $("#kin-ref-sub-on").onchange = () => renderRefine();
-$("#kin-extrap").onclick = () => mixCmd("kinetic_extrapolate", { ...refArgs(), ...($("#kin-ext-light").value ? { light: +$("#kin-ext-light").value } : {}) },
+$("#kin-extrap").onclick = () => mixCmd("kinetic_extrapolate", { ...refDsArgs(), ...($("#kin-ext-light").value ? { light: +$("#kin-ext-light").value } : {}) },
   "Extrapolating (TorchRef: scaling the dark and light data and models)…");
 $("#kin-ref-group").onchange = (e) => { REF.group = e.target.value; REF.ds = ""; saveRef(); renderRefine(); };
 $("#kin-ref-ds").onchange = (e) => { REF.ds = e.target.value; saveRef(); renderRefine(); };
@@ -3904,8 +3924,11 @@ $("#kin-group-new").onclick = () => mixCmd("kinetic_group_new", { name: `group $
 $("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
 $("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
 $("#kin-mix-off").onclick = () => mixCmd("kinetic_mixture_off", {});
-$("#kin-fcalc").onclick = () => mixCmd("kinetic_fcalc_map", refArgs());
-document.querySelectorAll("#kin-view button").forEach((b) => b.addEventListener("click", () => mixCmd("kinetic_view_show", { view: b.dataset.view, ...refArgs() })));
+const refDsArgs = () => { const d = refDataset(); return { ...refArgs(), ...(d ? { dataset: String(d.id) } : {}) }; };
+$("#kin-rm-obs").onclick = () => mixCmd("kinetic_view_show", { view: "observed", ...refDsArgs() });
+$("#kin-rm-dcalc").onclick = () => mixCmd("kinetic_target_maps", { kinds: ["dcalc"], ...refDsArgs() }, "Δcalc of the mixed model…");
+$("#kin-rm-res").onclick = () => mixCmd("kinetic_target_maps", { kinds: ["residual"], ...refDsArgs() }, "Residual of the mixed model…");
+$("#kin-rm-fcalc").onclick = () => mixCmd("kinetic_target_maps", { kinds: ["fcalc"], ...refDsArgs() }, "Fcalc of the mixed model…");
 $("#kin-src").onchange = async (e) => { await cmd("kinetic_options", { trace_source: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
 $("#kin-model").onchange = (e) => e.target.value && cmd("kinetic_options", { phase_model: +e.target.value });
 $("#kin-weight").onchange = (e) => cmd("kinetic_options", { weight: e.target.value });

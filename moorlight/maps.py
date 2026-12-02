@@ -328,11 +328,13 @@ class XMap:
             "b_blur": self.b_blur,
             "b_limits": list(self.b_limits(estimate=False)),
             "series": self.series, "noise": self.noise, "dark_rms": self.dark_rms, "version": self.version,
+            "target_ds": getattr(self, "target_ds", None), "refmap": getattr(self, "kin_refmap", None),
             "kin": "series" if getattr(self, "kin_ds", None) is not None else "run" if getattr(self, "kin_run", False)
                    else "morph" if getattr(self, "kin_morph", False)
                    else "fcalc" if getattr(self, "kin_fcalc", False)
                    else "combo" if getattr(self, "kin_combo", False)
                    else "extrap" if getattr(self, "kin_extrap", None) is not None
+                   else "refmap" if getattr(self, "kin_refmap", None)
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 

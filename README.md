@@ -231,9 +231,12 @@ traces of a site against delay, and a view of a kinetic refinement run.
   components: **❄** on its dark / light rows freezes one (default: the dark frozen; an unfrozen dark is refined
   against its own data with its own restraints; real space refines one light, the only unfrozen one). **Accept**
   keeps it (the fractions too) and the calc / residual maps follow, **Reject** puts the models back (also by undo).
-  **Observed / Calc / Residual** and **Fcalc map** (here, for the chosen group and data set) show that data set's
-  observed difference, the mixed model's calculated difference, the residual (observed minus calc) or F_mix.
-  **Extrapolated map** makes TorchRef's extrapolated light-state maps of that data set (`write_results_mtz` of
+  **Maps** (for the chosen group and data set, each a map of its own, listed under the buttons as map rows): **Δobs**
+  (the data set's own difference map), **Δcalc** (the mixed model's calculated difference |F_mix| − |F_dark|, with the
+  observed one's weight and phases), **Residual** (Δobs − Δcalc) and **Fcalc** (F_mix, a density map); Δobs, Δcalc and
+  the residual share the series level in noise SD (same absolute contour), and Δcalc, residual and Fcalc follow the
+  mixed model (fractions, refined lights). A data set's own map has no ×: it goes with its data set.
+  **Extrapolated** makes TorchRef's extrapolated light-state maps of that data set (`write_results_mtz` of
   `collection_difference_refine` with the dark and the chosen light at fractions (1 − α, α) and the joint scaler):
   *shrunk* (FWT: the extrapolated amplitudes shrunk toward Fo_dark by each reflection's signal fraction; shown),
   *phased* (phase-aware, unshrunk) and *scalar* ((Fo_light − (1 − α)·Fo_dark) / α), each 2Fext − Fc with its own

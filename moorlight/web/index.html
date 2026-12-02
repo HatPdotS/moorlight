@@ -256,11 +256,14 @@
           <input id="kin-ref-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="Å (within)"> Å</div>
         <div class="row"><button id="kin-ref-run">Refine</button><button id="kin-ref-accept">Accept</button><button id="kin-ref-reject">Reject</button><button id="kin-ref-stop" title="stop after the current block">Stop</button></div>
         <div id="kin-ref-msg" class="hint"></div>
-        <div class="row seg" id="kin-view" role="group" aria-label="What the group's maps show">
-          <button type="button" data-view="observed" aria-pressed="true" title="the data set's difference |F_light| − |F_dark|, measured">Observed</button><button type="button" data-view="calc" aria-pressed="false" title="the mixed model's difference |F_mix| − |F_dark| (same weight and phases)">Calc</button><button type="button" data-view="residual" aria-pressed="false" title="observed − calc: what the mixed model does not explain">Residual</button></div>
-        <div class="row"><button id="kin-fcalc" title="a map of F_mix (scaled to the data) with its phases, for that data set">Fcalc map</button>
-          <button id="kin-extrap" title="extrapolated light-state maps of that data set (TorchRef): shrunk (FWT, shown), phased and scalar, each 2Fext − Fc, at the light's fraction α">Extrapolated map</button>
+        <div class="row"><span class="hint" style="width:62px" title="maps of the group and data set above; each a map of its own, listed below">maps</span>
+          <button id="kin-rm-obs" title="Δobs: the data set's observed difference map (|F_light| − |F_dark|, measured)">Δobs</button>
+          <button id="kin-rm-dcalc" title="Δcalc: the mixed model's calculated difference |F_mix| − |F_dark|, with the observed one's weight and phases">Δcalc</button>
+          <button id="kin-rm-res" title="residual: Δobs − Δcalc, what the mixed model does not explain">Residual</button>
+          <button id="kin-rm-fcalc" title="Fcalc: F_mix scaled to the data, with its phases (a density map)">Fcalc</button></div>
+        <div class="row"><button id="kin-extrap" title="extrapolated light-state maps of that data set (TorchRef): shrunk (FWT, shown), phased and scalar, each 2Fext − Fc, at the light's fraction α">Extrapolated</button>
           <select id="kin-ext-light" style="flex:1" aria-label="Light to extrapolate to" title="the light (its model and α) the extrapolation is to"></select></div>
+        <div id="kin-ref-maps"></div>
         <div id="kin-ext-msg" class="hint"></div>
         </details>
         <details class="decomp kin-block" data-key="run" open>

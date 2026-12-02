@@ -39,6 +39,9 @@ from .maps import XMap, map_from_mtz
 ALTLOCS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 VIEWS = ("observed", "calc", "residual")
 VIEW_COL = {"observed": "dF", "calc": "dF_calc", "residual": "dF_resid"}
+# maps of a mixed model against a data set: column, a difference (weighted, the data set's phases) or not, label
+TARGET_MAPS = {"dcalc": ("dF_calc", True, "Δcalc"), "residual": ("dF_resid", True, "residual"),
+               "fcalc": ("Fc_mix", False, "Fcalc")}
 
 
 def hkl_keys(hkl):
@@ -410,24 +413,39 @@ class MixtureMixin:
         self.push_kinetic()
         return {"view": view, "group": g["name"]}
 
-    @command("Kinetic: a map of a mixed model's structure factors F_mix (scaled to the data, with their phases) for a "
-             "data set of a group (default: the current group's at the pointer); one such map per mixed model.",
+    @command("Kinetic: maps of a mixed model against one of a group's data sets, as map objects of their own (one of "
+             "each kind per data set, updated when the mixed model changes): dcalc (Δcalc: the calculated difference "
+             "|F_mix| - |F_dark|, with the observed difference's weight and phases), residual (Δobs - Δcalc) and "
+             "fcalc (F_mix, scaled to the data, with its phases). Δcalc and residual take the series level in noise "
+             "SD, so they compare with the data set's own difference map (Δobs). group / dataset / mixture as "
+             "kinetic_refine.",
+             {"kinds": ("array", "dcalc, residual, fcalc (default [dcalc])"),
+              "group": ("string", "id or name (default: the current group)"),
+              "dataset": ("string", "data set of that group (default: the one at its pointer)"),
+              "mixture": ("string", "mixed model (default: the group's)"), "show": ("boolean", "show them (default true)")},
+             view_only=True)
+    def kinetic_target_maps(self, kinds=None, group=None, dataset=None, mixture=None, show=True):
+        g, mx, ref, d, x = self._refine_target(group, dataset, mixture)
+        made = []
+        for kind in kinds or ["dcalc"]:
+            if kind not in TARGET_MAPS:
+                raise ValueError(f"kinds are {', '.join(TARGET_MAPS)}")
+            xm = self._target_map(kind, g, mx, x)
+            if show:
+                xm.visible = True
+            made.append({"map": xm.id, "kind": kind, "name": xm.name})
+        self.push_maps()
+        self.push_kinetic()
+        return made
+
+    @command("Kinetic: the Fcalc map (F_mix with its phases) of a group's data set: kinetic_target_maps kinds=[fcalc].",
              {"mixture": ("string", "id or name (default: the group's)"), "show": ("boolean", "show it (default true)"),
               "group": ("string", "id or name (default: the current group)"),
               "dataset": ("string", "data set of that group (default: the one at its pointer)")},
              view_only=True)
     def kinetic_fcalc_map(self, mixture=None, show=True, group=None, dataset=None):
-        g = self._grp(group)
-        mx = self._mixture(mixture) if mixture is not None else self._group_mixture(g)
-        if mx is None:
-            raise ValueError("no mixed model (mixture_new)")
-        x = self._mix_fcalc_map(mx, g, dataset)
-        if show:
-            x.visible = True
-        self.push_maps()
-        self.push_mixtures()
-        self.push_kinetic()
-        return {"map": x.id}
+        r = self.kinetic_target_maps(kinds=["fcalc"], group=group, dataset=dataset, mixture=mixture, show=show)
+        return {"map": r[0]["map"]}
 
     # ------------------------------------------------------------------ internals
     def _light_of(self, mx, spec):
@@ -509,9 +527,8 @@ class MixtureMixin:
         self.push_rsr_settings()
         if series_too or any(self._mix_active(g) for g in self.kin["groups"].values()):
             self._mix_apply()
-        for m in ([mx] if mx is not None and mx is not cur else []):
-            if m["fcalc_map"] in self.maps:
-                self._mix_fcalc_map(m)
+        if not (series_too or any(self._mix_active(g) for g in self.kin["groups"].values())):
+            self._target_maps_update()           # _mix_apply does it otherwise
         self.push_maps()
         self.push_mixtures()
         self.push_kinetic()
@@ -622,44 +639,61 @@ class MixtureMixin:
                 self.kinetic_morph(mm.morph_weights, label=mm.name, show=False)
             except Exception:
                 pass
-        mx = self._group_mixture(cur)
-        if mx is not None and mx["fcalc_map"] in self.maps:
-            self._mix_fcalc_map(mx)
+        self._target_maps_update()
         self.push_maps()
         return shift
 
-    def _mix_fcalc_map(self, mx, g=None, dataset=None):
-        g = self._grp_or_none() if g is None else g
-        series = self._series(g)
-        if not series:
-            raise ValueError("no difference maps yet (kinetic_difference_maps)")
-        if dataset is not None:
-            d = self._ds(dataset)
-            cur = next((x for x in series if x.kin_ds == d["id"]), None)
-            if cur is None:
-                raise ValueError(f"{d['name']} has no difference map in group {g['name']}")
-        else:
-            cur = series[self._current(series, g) or 0]
-        base = getattr(cur, "base_path", None) or cur.path
-        keys, dfc = self._mix_dfc([getattr(x, "base_path", None) or x.path for x in series], mx)
-        path = os.path.join(os.path.dirname(base), f"fcalc_mixture_{mx['id']}.mtz")
-        write_mixture_mtz(base, path, keys, dfc, 1.0, False)
-        grid = map_from_mtz(gemmi.read_mtz_file(path), "Fc_mix", "PH_mix", self.sample_rate)
-        name = (f"Fcalc · {mx['name']} α {100 * self._alpha_total(mx):.3g} % "
-                f"({self.kin['datasets'][cur.kin_ds]['name']})")
+    def _target_map(self, kind, g, mx, x):
+        """The map of a kind (TARGET_MAPS) of mixed model mx against series map x of group g: made, or updated in
+        place (one per data set and kind)."""
+        col, diff, label = TARGET_MAPS[kind]
+        series = self._series_all()
+        for s_ in series:
+            if not getattr(s_, "base_path", None):
+                s_.base_path = s_.path
+        base = getattr(x, "base_path", None) or x.path
+        keys, dfc = self._mix_dfc([s_.base_path for s_ in series], mx)
+        path = os.path.join(os.path.dirname(base), f"target_g{g['id']}_m{mx['id']}.mtz")
+        write_mixture_mtz(base, path, keys, dfc, 1.0, g["mix_phases"])
+        w = x.f.split("*", 1)[1] if x.f and "*" in x.f else None
+        f = (f"{col}*{w}" if w else col) if diff else col
+        grid = map_from_mtz(gemmi.read_mtz_file(path), f, "PHDELWT" if diff else "PH_mix", self.sample_rate)
+        d = self.kin["datasets"][x.kin_ds]
+        name = (f"{label} · {d['name']} · {mx['name']} (α {' + '.join(f'{100 * c['alpha']:.3g}' for c in mx['lights'])}"
+                f" %)")
         with self.lock:
-            x = self.maps.get(mx["fcalc_map"])
-            if x is None:
-                x = XMap(name, grid, "2fofc", mx["name"])
-                x.kin_fcalc = True
-                x.resolution = cur.resolution
-                x.radius = cur.radius
-                self.maps[x.id] = x
-                mx["fcalc_map"] = x.id
+            xm = next((m for m in self.maps.values() if getattr(m, "kin_refmap", None) == kind
+                       and getattr(m, "target_ds", None) == d["id"]), None)
+            if xm is None:
+                xm = XMap(name, grid, "diff" if diff else "2fofc", mx["name"], f, "PHDELWT" if diff else "PH_mix")
+                xm.kin_refmap, xm.target_ds = kind, d["id"]
+                xm.resolution, xm.radius = x.resolution, x.radius
+                if diff:
+                    xm.visible = False
+                self.maps[xm.id] = xm
             else:
-                x.set_base(grid)
-                x.name = name
-        return x
+                xm.set_base(grid)
+                xm.name = name
+            xm.target_group, xm.target_mix = g["id"], mx["id"]
+            if diff:                     # the observed difference's noise: one level in noise SD for Δobs, Δcalc, residual
+                xm.noise, xm.dark_rms = x.noise, getattr(x, "dark_rms", None)
+                self._set_level(xm)
+        return xm
+
+    def _target_maps_update(self):
+        """Every Δcalc / residual / Fcalc map again with its group's mixed model as it is now (a map whose data set,
+        group or mixed model is gone is closed)."""
+        for xm in [m for m in self.maps.values() if getattr(m, "kin_refmap", None)]:
+            g = self.kin["groups"].get(getattr(xm, "target_group", None))
+            mx = self._group_mixture(g) if g else None
+            x = next((s_ for s_ in self._series_all() if s_.kin_ds == getattr(xm, "target_ds", None)), None)
+            try:
+                if g is None or mx is None or x is None:
+                    raise ValueError("gone")
+                self._target_map(xm.kin_refmap, g, mx, x)
+            except Exception:
+                with self.lock:
+                    self._replace_map(xm)
 
     # ------------------------------------------------------------------ session file
     def _mixtures_to_manifest(self):

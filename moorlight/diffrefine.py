@@ -564,6 +564,7 @@ class DiffRefineMixin:
                         xm = XMap.from_mtz(mtz, f, phi, "2fofc", name, os.path.basename(out), self.sample_rate)
                         xm.path = out
                         xm.kin_extrap = (d["id"], kind)
+                        xm.target_ds = d["id"]
                         for o in [o for o in self.maps.values() if getattr(o, "kin_extrap", None) == xm.kin_extrap]:
                             xm.radius, xm.level_sigma = o.radius, o.level_sigma
                             self._replace_map(o, xm)
