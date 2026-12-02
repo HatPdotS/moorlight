@@ -150,7 +150,7 @@
           <div id="tour-name"></div>
           <div id="tour-text"></div>
         </div>
-        <h3>Molecules <span class="hint">click a colour square to change it</span></h3>
+        <h3>Models <span class="hint">colour square: carbon colour · D: dark state · L: light (mixed model)</span></h3>
         <div id="mol-list"></div>
         <div class="row"><span class="hint" style="width:62px">selection</span>
           <button id="btn-zone" title="Draw only residues within the radius of the clicked (labelled) atoms">Show only near</button>
@@ -224,16 +224,15 @@
           <select id="kin-scale" title="what the level is measured in; switching keeps the shown contour where it is">
             <option value="noise">noise SD (sigmas)</option><option value="rms">map rms</option><option value="dark">× dark rms</option></select></div>
         <h3>Mixed model <span class="hint" id="kin-mix-sum"></span></h3>
-        <div class="row"><label style="width:62px" title="the dark state; by default the phase model, from which the difference maps' F_dark was computed">dark</label><select id="kin-mix-dark" style="flex:1" aria-label="Dark molecule of the mixed model"></select></div>
-        <div class="row"><label style="width:62px" title="the light state: difference refinement moves it, with the dark as reference">light</label><select id="kin-mix-light" style="flex:1" aria-label="Light molecule of the mixed model"></select>
-          <button id="kin-mix-new" title="a copy of the dark as a new molecule, to refine into the light state">New copy</button></div>
+        <div id="kin-mix-models" title="the dark state (by default the phase model, from which the difference maps' F_dark was computed) and the light state (difference refinement moves it, with the dark as reference); D and L on any model's row set them"></div>
+        <div class="row"><button id="kin-mix-new" title="a copy of the dark as a new model, to refine into the light state">New light copy</button></div>
         <div class="row"><label style="width:62px" title="light fraction: F_mix = F_dark + α·(F_light − F_dark)">α</label><input id="kin-mix-alpha" type="number" step="0.5" min="0.1" max="100" style="width:56px" aria-label="Light fraction in percent"> %
           <button id="kin-mix-phases" title="re-phase the difference maps with the mixed model: the observed amplitudes stay, the phases become those of F_dark + α·(F_light − F_dark) with the current coordinates">Update phases</button>
           <button id="kin-mix-dark-phases" title="back to the phase model's phases, as TorchRef computed the maps">Dark phases</button></div>
         <div class="row seg" id="kin-view" role="group" aria-label="What the delay series maps show">
           <button type="button" data-view="observed" aria-pressed="true" title="the data set's difference |F_light| − |F_dark|, measured">Observed</button><button type="button" data-view="calc" aria-pressed="false" title="the mixed model's difference |F_mix| − |F_dark| (same weight and phases)">Calc</button><button type="button" data-view="residual" aria-pressed="false" title="observed − calc: what the mixed model does not explain">Residual</button></div>
         <div class="row"><button id="kin-fcalc" title="a map of F_mix (scaled to the data) with its phases">Fcalc map</button>
-          <button id="kin-mix-off" title="the series back to TorchRef's maps; the molecules stay">Off</button><span id="kin-mix-note" class="hint" style="flex:1"></span></div>
+          <button id="kin-mix-off" title="the series back to TorchRef's maps; the models stay">Off</button><span id="kin-mix-note" class="hint" style="flex:1"></span></div>
         <h3>Kinetic run <span class="hint" id="kin-run-name"></span></h3>
         <div class="row"><button id="kin-run-open">Open run…</button><button id="kin-run-close" class="hidden">Close run</button></div>
         <div id="kin-run" class="hidden">

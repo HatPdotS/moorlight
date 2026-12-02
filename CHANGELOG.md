@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- **Models** (was Molecules): one model row for the Models list and the Kinetic tab's mixed model; D (dark state:
+  difference refinement's reference and the mixed model's dark) and L (the mixed model's light) on every row, as R / Δ
+  on maps. The mixed model's dark is drawn as lines and gets its own style back afterwards.
 - **Mixed model** (Kinetic tab; `kinetic_mixture`, `kinetic_update_phases`, `kinetic_series_view`,
   `kinetic_fcalc_map`, `kinetic_mixture_off`): dark + light molecule with a light fraction α, F_mix = F_dark +
   α·KSCALE·(F_light − F_dark) on each data set's reflections. Re-phases the observed amplitudes (Update phases / Dark

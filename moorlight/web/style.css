@@ -46,6 +46,8 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .item input[type=number] { width: 56px; }
 .item .abs { color: var(--muted); font-size: 11px; width: 54px; text-align: right; }
 .item.active-mol .name { color: var(--accent); }
+.item .role { cursor: pointer; font-weight: 600; font-size: 11px; }
+.item .role-label { width: 34px; flex: none; color: var(--muted); font-size: 11px; }
 #log { overflow-wrap: anywhere; font: 11px/1.3 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 240px; overflow: auto; }
 #status { padding: 3px 8px; background: var(--panel); border-top: 1px solid var(--border);
   font: 12px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

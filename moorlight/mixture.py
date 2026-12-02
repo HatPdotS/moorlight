@@ -110,24 +110,27 @@ class MixtureMixin:
              "difference refinement of the light molecule takes the dark one as reference. Without a light molecule "
              "(and with new_light) a copy of the dark is made to refine into the light state. The dark defaults to "
              "the phase model of the difference maps (their F_dark is computed from it).",
-             {"dark": ("integer", "molecule id of the dark state (default: the phase model)"),
-              "light": ("integer", "molecule id of the light state"),
+             {"dark": ("integer", "model (molecule id) of the dark state (default: the dark model of difference "
+                                  "refinement, else the phase model)"),
+              "light": ("integer", "model (molecule id) of the light state"),
               "alpha": ("number", "light fraction, 0 to 1 (default: the kinetic run's activation, else 0.1)"),
               "new_light": ("boolean", "make a copy of the dark as the light molecule")})
     def kinetic_mixture(self, dark=None, light=None, alpha=None, new_light=False):
         k = self.kin
         mix = dict(k["mix"] or {"dark": None, "light": None, "alpha": None, "phases": False, "view": "observed",
                                 "fcalc_map": None, "updated": None, "note": ""})
+        before = mix["dark"]
         if dark is not None:
             mix["dark"] = self.mol(int(dark)).id
-        if mix["dark"] not in self.molecules:
-            mix["dark"] = k["phase_model"] if k["phase_model"] in self.molecules else self.mol().id
         if light is not None:
             mix["light"] = self.mol(int(light)).id
+        if mix["dark"] not in self.molecules:     # the dark state of difference refinement, else the phase model
+            mix["dark"] = next((i for i in (self.dark_model, k["phase_model"]) if i in self.molecules
+                                and i != mix["light"]), None) or self.mol().id
         if new_light or mix["light"] not in self.molecules:
             mix["light"] = self._mix_new_light(self.molecules[mix["dark"]])
         if mix["light"] == mix["dark"]:
-            raise ValueError("the light and the dark molecule must differ")
+            raise ValueError("the light and the dark model must differ")
         if alpha is not None:
             a = float(alpha)
             if not 0.0 < a <= 1.0:
@@ -136,21 +139,30 @@ class MixtureMixin:
         if mix["alpha"] is None:
             mix["alpha"] = self._mix_default_alpha()
         if k["phase_model"] in self.molecules and mix["dark"] != k["phase_model"]:
-            mix["note"] = (f"the difference maps' F_dark is from {self.molecules[k['phase_model']].name}, not from the "
-                           f"mixture's dark {self.molecules[mix['dark']].name}")
+            mix["note"] = (f"the difference maps' F_dark is computed from {self.molecules[k['phase_model']].name}; "
+                           f"the mixed model's dark is {self.molecules[mix['dark']].name}")
         else:
             mix["note"] = ""
         k["mix"] = mix
         # difference refinement of the light state against this dark; the dark drawn as lines under the light
         self.dark_model = mix["dark"]
         self.push_rsr_settings()
+        if before != mix["dark"]:
+            self._mix_restore_style(before, mix)
         d = self.molecules[mix["dark"]]
-        if d.style != "lines":
+        if d.style != "lines":                   # drawn as lines under the light; its own style comes back after
+            mix["dark_style"] = d.style or "sticks"
             self.set_molecule(d.id, visible=True, style="lines")
         if self._mix_active() or mix["fcalc_map"] in self.maps:
             self._mix_apply()
         self.push_kinetic()
         return self._mix_info()
+
+    def _mix_restore_style(self, mol_id, mix):
+        m = self.molecules.get(mol_id)
+        style = mix.pop("dark_style", None)
+        if m is not None and style and m.style == "lines":
+            self.set_molecule(m.id, style=style)
 
     def _mix_new_light(self, dark):
         cache = os.path.join(self.workdir, ".moorlight", "kinetic")
@@ -158,7 +170,7 @@ class MixtureMixin:
         path = os.path.join(cache, f"light_{time.strftime('%Y%m%d_%H%M%S')}_{dark.id}.pdb")
         dark.write(path)
         r = self.load_model(path, name=f"light · {dark.name}")
-        self.say(f"kinetic: molecule {r['mol']} is a copy of {dark.name} to refine into the light state "
+        self.say(f"kinetic: model {r['mol']} is a copy of {dark.name} to refine into the light state "
                  "(difference refinement uses the dark as reference)")
         return r["mol"]
 
@@ -170,6 +182,7 @@ class MixtureMixin:
             return "no mixed model"
         fc = self.maps.get(mix.get("fcalc_map"))
         self.kin["mix"] = None
+        self._mix_restore_style(mix["dark"], mix)
         self._mix_apply()
         if fc is not None:
             with self.lock:
@@ -239,7 +252,7 @@ class MixtureMixin:
         mix = self.kin["mix"]
         dark, light = self.molecules.get(mix["dark"]), self.molecules.get(mix["light"])
         if dark is None or light is None:
-            raise ValueError("the mixed model needs its dark and light molecules (kinetic_mixture)")
+            raise ValueError("the mixed model needs its dark and light models (kinetic_mixture)")
         cache = os.path.join(self.workdir, ".moorlight", "kinetic")
         os.makedirs(cache, exist_ok=True)
         files = []

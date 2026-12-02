@@ -182,10 +182,14 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
-- **Mixed model** (Kinetic tab): a dark and a light molecule with one light fraction α (default: the kinetic run's
-  activation, else 10 %). *New copy* makes the light a copy of the dark to refine into the light state; difference
-  refinement of it then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn
-  as lines under it. The dark defaults to the phase model, since the difference maps' F_dark is computed from it. On
+- **Mixed model** (Kinetic tab): a dark and a light model with one light fraction α (default: the kinetic run's
+  activation, else 10 %), shown as the Models list's rows (visibility, colour, style, edit, close). **D** and **L** on
+  any model's row (here or in Models) set them, as R and Δ do for maps: D is the dark state, the reference of
+  difference refinement and the mixed model's dark (one setting for both); L the light (L again turns the mixed model
+  off). *New light copy* makes the light a copy of the dark to refine into the light state; difference refinement of it
+  then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn as lines under it
+  (its own style comes back when it stops being the dark). The dark defaults to the phase model, since the difference
+  maps' F_dark is computed from it (another dark is allowed, with a note). On
   every data set's reflections F_mix = F_dark + α·KSCALE·(F_light − F_dark): F_dark and KSCALE are TorchRef's scaled
   model and scale from that data set's difference-map MTZ, F_light − F_dark the two molecules' structure factors, so
   the bulk solvent both share cancels. Its uses, all on amplitudes (the data set's MTZ is written again as

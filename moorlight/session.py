@@ -2422,6 +2422,9 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
             self.diff_map = int(diff_map) or None
         if dark_model is not None:
             self.dark_model = int(dark_model) or None
+            mix = self.kin.get("mix")
+            if mix and self.dark_model and self.dark_model not in (mix["dark"], mix["light"]):
+                self.kinetic_mixture(dark=self.dark_model)      # one dark state: the mixed model's follows
         self.push_rsr_settings()
         return self.rsr_settings()
 
