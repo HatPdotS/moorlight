@@ -67,7 +67,8 @@ SYSTEM += ("Groups of data sets (Kinetic tab), as TorchRef's kinetic refinement 
            "...]}): each group has its own reference (dark), difference maps and delay series, e.g. a scan and light/dark "
            "pairs. kinetic_add_data group=<name> adds to a group (a new name makes one), kinetic_group_new / "
            "kinetic_group_set (name, reference, add, current, mixture) / kinetic_group_remove manage them; the slider, "
-           "traces, decomposition and the calc / residual views act on the current group.\n")
+           "traces, decomposition and the calc / residual views act on the current group. map_combine makes a map "
+           "that is a weighted sum of maps (e.g. one delay minus another), with its noise SD from the sigmas.\n")
 SYSTEM += _tour_guidance()
 
 

@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- **map_combine**: a map that is a weighted sum of maps (e.g. 45 ps − 3.5 ps), on their Fourier coefficients when
+  they have them, with a noise SD from the inputs' sigmas (a shared reference counted once); series level.
+- Fix: opening a session with groups reported "kinetic: NameError" (the difference maps were computed all the same).
 - **Groups of data sets** in the Kinetic tab, as TorchRef's kinetic refinement has them (an experiment with its own
   dark): each its own reference, difference maps and delay series; one current group (slider, traces, decomposition,
   calc / residual); foldable headings, rename, move a data set between groups, New group; per-group mixed model with

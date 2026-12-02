@@ -37,7 +37,7 @@ import gemmi
 import numpy as np
 
 from .commands import command
-from .maps import XMap, _rms_estimate
+from .maps import XMap, _rms_estimate, split_weight
 
 WEIGHTS = ("W_InVa", "W_Q", "none")
 SCALES = ("noise", "rms", "dark")
@@ -914,7 +914,7 @@ class KineticMixin:
             finally:
                 self.lock.acquire()
             return self.kinetic_state()
-        return {"started": len(todo), "reference": ref["name"]}
+        return {"started": len(todo), "references": names}
 
     @command("Kinetic: stop computing difference maps after the current data set.", {})
     def kinetic_cancel(self):
@@ -1015,7 +1015,8 @@ class KineticMixin:
         """The Kinetic tab's difference maps: the series and the run's map (one of them shown at a time), and with svd
         the SVD component maps (shown and hidden like any other map)."""
         return [x for x in self.maps.values() if getattr(x, "kin_ds", None) is not None or getattr(x, "kin_run", False)
-                or getattr(x, "kin_morph", False) or (svd and getattr(x, "kin_svd", None) is not None)]
+                or getattr(x, "kin_morph", False) or getattr(x, "kin_combo", False)
+                or (svd and getattr(x, "kin_svd", None) is not None)]
 
     def _show_only(self, shown):
         for x in self._kin_maps():
@@ -1156,6 +1157,137 @@ class KineticMixin:
         self.push_maps()
         self.push_kinetic()
         return "ok"
+
+    # ---------------------------------------------------------------- map arithmetic
+    @command("Maps: a new map that is a weighted sum of maps, sum_i w_i map_i, e.g. the 45 ps difference minus the "
+             "3.5 ps one: terms [[45 ps map id, 1], [3.5 ps map id, -1]]. Maps with Fourier coefficients (the data "
+             "sets' difference maps, the kinetic run's, decomposition modes, MTZ maps) are combined on their "
+             "coefficients (each with its own phases, on the union of their reflections), so the result is again a "
+             "map with amplitudes and phases; other maps on their grids. Its noise SD comes from the inputs' sigmas: "
+             "independent data sets add in quadrature, a reference shared by several terms counts once with their "
+             "summed weight. It takes the series level (in noise SD) like the series maps.",
+             {"terms": ("array", "[[map id, weight], ...]"), "name": ("string", "default: from the terms"),
+              "show": ("boolean", "show it (default true)")})
+    def map_combine(self, terms, name=None, show=True):
+        ts = []
+        for t in terms or []:
+            mid, w = (t.get("map"), t.get("weight", 1)) if isinstance(t, dict) else (t[0], t[1] if len(t) > 1 else 1)
+            x = self.maps.get(int(mid))
+            if x is None:
+                raise ValueError(f"no map {mid}")
+            if float(w) != 0.0:
+                ts.append((x, float(w)))
+        if not ts:
+            raise ValueError("give terms [[map id, weight], ...]")
+
+        def short(x):
+            d = self.kin["datasets"].get(getattr(x, "kin_ds", None))
+            if d is not None:
+                lab = fmt_delay(d["delay"]) if d["delay"] is not None else d["name"]
+                return lab + (f" [{self._group_of(d)['name']}]" if len(self.kin["groups"]) > 1 else "")
+            return f"[{x.id}]"
+
+        label = name or " ".join(
+            (("+ " if w > 0 else "− ") if i else ("" if w > 0 else "−")) + (f"{abs(w):g}·" if abs(w) != 1 else "")
+            + short(x) for i, (x, w) in enumerate(ts))
+        if all(getattr(x, "path", None) and x.f and x.phi for x, _ in ts):
+            x, noise = self._combine_coefficients(ts, label)
+        else:
+            x, noise = self._combine_grids(ts, label)
+        x.noise = noise
+        x.dark_rms = getattr(ts[0][0], "dark_rms", None)
+        x.kin_combo = True
+        x.combo_terms = [(t.id, w) for t, w in ts]
+        x.radius = ts[0][0].radius
+        x.resolution = ts[0][0].resolution
+        with self.lock:
+            self.maps[x.id] = x
+            if noise:
+                self._set_level(x)
+            if show:
+                x.visible = True
+        self.push_maps()
+        self.say(f"map [{x.id}] {label}: rms {x.rms:.4g}" + (f", noise SD {noise:.4g} (rms {x.rms / noise:.2f} × noise)"
+                                                               if noise else ""))
+        return {"map": x.id, "name": label, "rms": x.rms, "noise": noise}
+
+    def _combine_coefficients(self, ts, label):
+        from .mixture import hkl_keys
+        rows = []
+        for x, w in ts:
+            mtz = gemmi.read_mtz_file(x.path)
+            col = lambda c: np.asarray(mtz.column_with_label(c), dtype=float)  # noqa: E731
+            labels = {c.label for c in mtz.columns}
+            f, wc = split_weight(x.f)
+            W = col(wc) if wc else 1.0
+            amp = col(f) * W
+            ph = np.deg2rad(col(x.phi))
+            ok = np.isfinite(amp) & np.isfinite(ph)
+            hkl = np.asarray(mtz.make_miller_array(), dtype=np.int64)
+            Wv = (W if np.ndim(W) else np.full(len(amp), W))
+            if {"SIGFo_light", "SIGFo_dark"} <= labels:       # a data set's difference map: light and dark sigmas
+                ds = self.kin["datasets"].get(getattr(x, "kin_ds", None))
+                ref = self._group_ref(self._group_of(ds)) if ds else None
+                sig = ("pair", Wv * col("SIGFo_light"), Wv * col("SIGFo_dark"), ("ref", ref["id"]) if ref else ("map", x.id))
+            elif {"SIG_light", "SIG_dark"} <= labels:         # the kinetic run's
+                sig = ("pair", Wv * col("SIG_light"), Wv * col("SIG_dark"), ("map", x.id))
+            elif getattr(x, "sig", None):
+                sc, sw = split_weight(x.sig)
+                sig = ("one", col(sc) * (col(sw) if sw else 1.0))
+            else:
+                sig = None
+            rows.append((w, hkl[ok], (amp * np.exp(1j * ph))[ok], sig, ok, mtz))
+        keys = np.unique(np.concatenate([hkl_keys(r[1]) for r in rows]))
+        total = np.zeros(len(keys), complex)
+        var = np.zeros(len(keys))
+        darks = {}
+        known = True
+        for w, hkl, vals, sig, ok, _ in rows:
+            idx = np.searchsorted(keys, hkl_keys(hkl))
+            total[idx] += w * vals
+            if sig is None:
+                known = False
+            elif sig[0] == "one":
+                var[idx] += (w * sig[1][ok]) ** 2
+            else:
+                var[idx] += (w * sig[1][ok]) ** 2
+                darks.setdefault(sig[3], np.zeros(len(keys)))[idx] += w * sig[2][ok]
+        for v in darks.values():
+            var += v ** 2
+        m0 = rows[0][5]
+        n_p1 = len(m0.spacegroup.operations()) * 2
+        noise = float(np.sqrt(n_p1 * np.nansum(var)) / m0.cell.volume) if known else None
+        out = gemmi.Mtz(with_base=True)
+        out.spacegroup = m0.spacegroup
+        out.set_cell_for_all(m0.cell)
+        out.add_dataset("combination")
+        out.add_column("F", "F")
+        out.add_column("PHI", "P")
+        out.add_column("SIG", "Q")
+        hkl = np.column_stack([keys // (1024 * 1024) - 512, (keys // 1024) % 1024 - 512, keys % 1024 - 512])
+        out.set_data(np.column_stack([hkl, np.abs(total), np.degrees(np.angle(total)), np.sqrt(var)]).astype(np.float32))
+        out.update_reso()
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic", "combined")
+        os.makedirs(cache, exist_ok=True)
+        key = hashlib.sha1(json.dumps([[getattr(x, "path", ""), x.f, x.phi, w] for x, w in ts]).encode()).hexdigest()[:16]
+        path = os.path.join(cache, f"combination_{key}.mtz")
+        out.write_to_file(path)
+        x = XMap.from_mtz(out, "F", "PHI", "diff", label, "combination", self.sample_rate)
+        x.path = path
+        x.sig = "SIG"
+        return x, noise
+
+    def _combine_grids(self, ts, label):
+        g0 = ts[0][0].grid
+        arr = np.zeros(np.array(g0, copy=False).shape, dtype=np.float32)
+        for x, w in ts:
+            a = np.array(x.grid, copy=False)
+            if a.shape != arr.shape:
+                raise ValueError(f"map {x.id} is on another grid ({a.shape} against {arr.shape})")
+            arr += np.float32(w) * (a - np.float32(x.mean))
+        noises = [getattr(x, "noise", None) for x, _ in ts]
+        noise = float(np.sqrt(sum((w * n) ** 2 for (x, w), n in zip(ts, noises)))) if all(noises) else None
+        return XMap(label, gemmi.FloatGrid(arr, g0.unit_cell, g0.spacegroup), "diff", "combination"), noise
 
     # ---------------------------------------------------------------- traces
     @command("Kinetic: trace of a site over the delay series: the mean of every series map in a sphere at an atom (or "

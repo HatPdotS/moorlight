@@ -2271,7 +2271,7 @@ function updateLevelUI(m, source = null) {
 let kinLevelTimer = null;
 function kinLevelFollow(m) {
   const st = KIN.st, i = m.info;
-  if (!st || (i.kin !== "series" && i.kin !== "run" && i.kin !== "morph")) return;
+  if (!st || !["series", "run", "morph", "combo"].includes(i.kin)) return;
   const unit = st.scale === "rms" ? i.rms : st.scale === "dark" ? (i.dark_rms || i.noise) : (i.noise || i.rms);
   if (!(unit > 0)) return;
   clearTimeout(kinLevelTimer);

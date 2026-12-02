@@ -331,6 +331,7 @@ class XMap:
             "kin": "series" if getattr(self, "kin_ds", None) is not None else "run" if getattr(self, "kin_run", False)
                    else "morph" if getattr(self, "kin_morph", False)
                    else "fcalc" if getattr(self, "kin_fcalc", False)
+                   else "combo" if getattr(self, "kin_combo", False)
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 
