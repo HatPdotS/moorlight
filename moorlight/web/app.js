@@ -1930,6 +1930,7 @@ function mapItem(id, m, owner) {
     if (dbtn) dbtn.onclick = () => cmd("set_refinement_options", { diff_map: id });
     radio.onchange = () => { S.scrollMap = id; pushView(); mapPanelsChanged(null); };
     cb.onchange = () => { i.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
+      if (i.series) seriesFollow(id, cb.checked);
       mapPanelsChanged(owner); };
     rbtn.onclick = () => cmd("set_map", { map_id: id, refinement_map: true });
     const lvl = document.createElement("div");
@@ -2707,7 +2708,8 @@ function renderKinDatasets() {
     const m = d.map != null ? S.maps.get(d.map) : null;
     const open = KIN.open.has(d.id);
     const row = document.createElement("div");
-    row.className = "item kin-row" + (d.reference ? " kin-ref" : "") + (d.use ? "" : " kin-unused");
+    const cur = st.index != null && st.series[st.index]?.map === d.map && d.map != null;
+    row.className = "item kin-row" + (d.reference ? " kin-ref" : "") + (d.use ? "" : " kin-unused") + (cur ? " kin-current" : "");
     row.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Hide" : "Show"} this map's controls and the data set's details">${open ? "▾" : "▸"}</button>` +
       `<input type="checkbox" ${m?.info.visible ? "checked" : ""} ${m ? "" : "disabled"} title="${m ? "show its difference map" : d.reference ? "the reference has no difference map" : "no difference map yet: Compute difference maps"}">` +
       `<input type="radio" name="kin-ref" title="reference (dark): every difference map is against it" ${d.reference ? "checked" : ""}>` +
@@ -2720,6 +2722,7 @@ function renderKinDatasets() {
     exp.onclick = () => { if (KIN.open.has(d.id)) KIN.open.delete(d.id); else KIN.open.add(d.id); renderKinDatasets(); };
     if (m) cb.onchange = () => {
       m.info.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
+      seriesFollow(d.map, cb.checked);
       mapPanelsChanged("kin");
     };
     radio.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), reference: true });
@@ -2758,6 +2761,24 @@ function renderKinDatasets() {
     box.appendChild(det);
   }
   if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus();
+}
+// A series map was ticked or unticked in a list: the series pointer (slider, current delay, trace highlight) follows
+// it; unticking the current one moves the pointer to the nearest series map still shown. Visibility is not touched.
+function seriesFollow(mapId, visible) {
+  const st = KIN.st;
+  if (!st?.series.length) return;
+  const i = st.series.findIndex((x) => x.map === mapId);
+  if (i < 0) return;
+  let to = null;
+  if (visible) to = i;
+  else if (i === st.index) {
+    const shown = st.series.map((x, j) => (S.maps.get(x.map)?.info.visible ? j : null)).filter((j) => j != null);
+    if (shown.length) to = shown.reduce((a, b) => (Math.abs(b - i) < Math.abs(a - i) ? b : a));
+  }
+  // the tick reaches the server first (the view update that carries it is delayed), then the pointer moves
+  cmd("set_map", { map_id: mapId, visible }).then(() => {
+    if (to != null && to !== st.index) return cmd("kinetic_series", { index: to, show: false });
+  }).catch(() => {});
 }
 // a map was shown, hidden or its ● changed in one panel: redraw every panel that lists it (the same map can have
 // controls in two places of one panel, e.g. a data set's row and its open details)

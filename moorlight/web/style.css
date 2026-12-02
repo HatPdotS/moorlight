@@ -256,3 +256,4 @@ details.decomp { border: 1px solid var(--border); border-radius: 5px; padding: 2
 details.decomp > summary { cursor: pointer; font-weight: 600; padding: 4px 0; color: var(--text); }
 details.decomp > summary .hint { font-weight: normal; margin-left: 4px; }
 details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.kin-row.kin-current { background: #2a2410; box-shadow: inset 3px 0 0 var(--accent); }

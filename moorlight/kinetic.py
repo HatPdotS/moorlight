@@ -426,11 +426,9 @@ class KineticMixin:
         return sorted(xs, key=lambda x: order[x.kin_ds])
 
     def _current(self, series):
+        """The series pointer (slider, current delay, highlighted trace point); maps are shown or hidden separately."""
         if not series:
             return None
-        vis = [i for i, x in enumerate(series) if x.visible]
-        if len(vis) == 1:
-            return vis[0]
         return min(max(int(self.kin["index"]), 0), len(series) - 1)
 
     # ---------------------------------------------------------------- data sets
@@ -869,8 +867,10 @@ class KineticMixin:
              "from the current one (+1 / -1), or the one nearest a delay. level sets the series contour in noise SD.",
              {"index": ("integer", "0-based position in the series (sorted by delay)"),
               "step": ("integer", "+1 next delay, -1 previous"), "delay": ("string", "nearest to this delay"),
-              "level": ("number", "contour of every map of the series, in the units of the scale option")}, view_only=True)
-    def kinetic_series(self, index=None, step=None, delay=None, level=None):
+              "level": ("number", "contour of every map of the series, in the units of the scale option"),
+              "show": ("boolean", "show that map alone among the series and run maps (default true); false only moves "
+                                  "the pointer, e.g. to follow a map ticked in a list")}, view_only=True)
+    def kinetic_series(self, index=None, step=None, delay=None, level=None, show=True):
         series = self._series()
         if not series:
             raise ValueError("no difference maps yet (kinetic_difference_maps)")
@@ -889,10 +889,11 @@ class KineticMixin:
         if level is not None:
             self.kin["level"] = max(1e-3, float(level))
         self.kin["index"] = i
-        self._apply_level()
-        self._show_index(series, i)
-        self._show_only(series[i])           # one kinetic difference map at a time
-        self.push_maps()
+        if show or level is not None:      # a pointer-only move changes no map: no map list sent (it could undo a tick
+            self._apply_level()            # the server has not heard of yet)
+            if show:
+                self._show_only(series[i])   # one kinetic difference map at a time
+            self.push_maps()
         self.push_kinetic()
         x = series[i]
         d = self.kin["datasets"][x.kin_ds]

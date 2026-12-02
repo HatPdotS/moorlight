@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic: the series pointer (slider, current delay, highlighted data set row and trace point) follows the maps
+  ticked in the data set list, the Maps list or a map's controls; stepping updates the ticks.
 - **Kinetic contour scale:** the level of the series, run and decomposition maps in noise SD (sigmas), map rms or
   × dark rms (the reference's density through the same weight), converted on a switch so the contour stays put; map
   rows show all three. κ from half-sets is now off by default (sigmas trusted).

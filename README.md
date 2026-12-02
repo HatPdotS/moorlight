@@ -157,7 +157,9 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Data set list**: every row is its difference map: the tick shows it as in the Maps list (all unticked to start),
   ▸ opens the map's controls and the data set's name, delay, whether it is in the series / traces / decomposition,
   its κ² and removal; the heading folds the list.
-- **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The level is in noise SD
+- **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The series pointer (slider,
+  current delay, highlighted row and trace point) follows maps ticked in any list; unticking the current one moves it to
+  the nearest map still shown. The level is in noise SD
   (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
 - **Contour scale** (next to the level): *noise SD* from the reciprocal-space sigmas (trusted as they are), *map rms*
   (each map's own rms, Coot's σ) or *× dark rms* (the rms of the reference's density, |Fo_dark| on the same phases
