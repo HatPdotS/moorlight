@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic: a level set on a series or run map becomes the series level (every delay keeps it), and a map whose
+  level changes drops its old contour, so stepping no longer flashes a stale level.
 - Kinetic run: its selection and the delay series' pointer follow each other by data set name (series steps move the
   run, run picks move the series); the run's map switches with them and has the Maps list's controls.
 - Kinetic: the series pointer (slider, current delay, highlighted data set row and trace point) follows the maps

@@ -638,9 +638,19 @@ function setMaps(list, refinementMap) {
       world.add(m.obj);
       S.maps.set(info.id, m);
     }
-    const changed = !m.info || m.info.level_sigma !== info.level_sigma || m.info.radius !== info.radius || m.info.color !== info.color;
+    const near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b), 1e-12);
+    const touched = performance.now() - (m.levelTouched || 0) < 1000;
+    const changed = !m.info || (!touched && !near(m.info.level_sigma, info.level_sigma)) || m.info.radius !== info.radius || m.info.color !== info.color;
+    // an echo of our own level, or a level the user is still changing here: keep it (no jump back, no redraw)
+    if (m.info && (near(m.info.level_sigma, info.level_sigma) || performance.now() - (m.levelTouched || 0) < 1000)) {
+      info.level_sigma = m.info.level_sigma;
+    }
     m.info = info;
-    if (changed) m.lastCenter = null;
+    if (changed) {
+      m.lastCenter = null;
+      for (const ch of [...m.obj.children]) { m.obj.remove(ch); ch.geometry.dispose(); }   // no stale contour at the old level
+      redraw();
+    }
   }
   for (const [id, m] of S.maps) if (!seen.has(id)) {
     for (const ch of m.obj.children) ch.geometry.dispose();
@@ -2036,10 +2046,23 @@ function updateLevelUI(m, source = null) {
       (i.dark_rms ? ` · ${fmt3(i.level_sigma * i.rms / i.dark_rms)} × dark rms` : "");
   }
 }
+// A level set on a series or run map is the Kinetic tab's level: sent (in its current scale) after the change settles,
+// so every delay of the series shows it.
+let kinLevelTimer = null;
+function kinLevelFollow(m) {
+  const st = KIN.st, i = m.info;
+  if (!st || (i.kin !== "series" && i.kin !== "run")) return;
+  const unit = st.scale === "rms" ? i.rms : st.scale === "dark" ? (i.dark_rms || i.noise) : (i.noise || i.rms);
+  if (!(unit > 0)) return;
+  clearTimeout(kinLevelTimer);
+  kinLevelTimer = setTimeout(() => cmd("kinetic_options", { level: i.level_sigma * i.rms / unit }).catch(() => {}), 300);
+}
 function setLevel(m, v, source = null) {
   if (!(v > 0)) return;
   m.info.level_sigma = Math.max(0.1, +(+v).toFixed(2));
   m.lastLevel = null;
+  m.levelTouched = performance.now();
+  kinLevelFollow(m);
   updateLevelUI(m, source);
   status(`${m.info.name}: ${fmtLevel(m)} (${fmt3(m.info.level_sigma * m.info.rms)} map units)`);
   scheduleContour(); pushView(); redraw();
@@ -2802,7 +2825,7 @@ function renderKinetic() {
   if (document.activeElement !== $("#kin-dmin")) $("#kin-dmin").value = st.d_min ?? "";
   $("#kin-solvent").checked = !!st.solvent;
   $("#kin-kappa").checked = !!st.kappa;
-  if (document.activeElement !== $("#kin-level")) $("#kin-level").value = st.level;
+  if (document.activeElement !== $("#kin-level")) $("#kin-level").value = +(+st.level).toPrecision(3);
   $("#kin-scale").value = st.scale || "noise";
   if (document.activeElement !== $("#kin-radius")) $("#kin-radius").value = st.radius;
   $("#kin-fit").value = st.fit;
