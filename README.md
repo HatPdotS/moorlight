@@ -159,11 +159,13 @@ traces of a site against delay, and a view of a kinetic refinement run.
   its κ² and removal; the heading folds the list.
 - **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The level is in noise SD
   (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
-- **κ from half-sets**: merged sigmas are often too small. When `<name>_half1.mtz` / `<name>_half2.mtz` lie next to a
-  data set (and the reference), κ² is measured from them (χ² of the halves' difference, scale, resolution trend and
-  pedestal removed) and every noise (levels, trace errors, the decomposition's reference) uses σ × κ, per data set and
-  for the reference. On the 40k scan states this reproduces the noise and the 4 SD levels of the protocol's Coot
-  sessions to 1 %. A manifest can give `kappa2` per data set instead.
+- **Contour scale** (next to the level): *noise SD* from the reciprocal-space sigmas (trusted as they are), *map rms*
+  (each map's own rms, Coot's σ) or *× dark rms* (the rms of the reference's density, |Fo_dark| on the same phases
+  with the same weight). One level applies to the series, run and decomposition maps; switching the scale converts
+  the level so the shown contour stays put (at 3.47 ps in the 40k scan: ±4 noise SD = ±2.99 map rms = ±0.119 × dark
+  rms). Each map's row shows its level in all three.
+- **κ from half-sets** (off by default): scales each data set's sigmas by κ measured from its `<name>_half1.mtz` /
+  `<name>_half2.mtz`, for merges whose sigmas are not trusted; a manifest can give `kappa2` per data set.
 - **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.

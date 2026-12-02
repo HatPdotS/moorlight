@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- **Kinetic contour scale:** the level of the series, run and decomposition maps in noise SD (sigmas), map rms or
+  × dark rms (the reference's density through the same weight), converted on a switch so the contour stays put; map
+  rows show all three. κ from half-sets is now off by default (sigmas trusted).
 - **Kinetic data set list as maps:** a row's tick shows its difference map (unticked to start); ▸ opens the map's
   controls and the data set's details; the list folds. **κ from half-sets** (`<name>_half1/_half2.mtz`) scales the
   sigmas of every data set and the reference for levels, trace errors and the decomposition (option `kappa`).

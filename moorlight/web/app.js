@@ -2031,7 +2031,8 @@ function updateLevelUI(m, source = null) {
     if (u.num !== source) u.num.value = i.level_sigma.toFixed(2);
     const diff = i.kind === "diff";
     u.scale.textContent = `map rms ${fmt3(i.rms)} · level ${diff ? "±" : ""}${fmt3(i.level_sigma * i.rms + (diff ? 0 : i.mean || 0))} (map units)` +
-      (i.noise ? ` · ${fmt3(i.level_sigma * i.rms / i.noise)} noise SD` : "");
+      (i.noise ? ` · ${fmt3(i.level_sigma * i.rms / i.noise)} noise SD` : "") +
+      (i.dark_rms ? ` · ${fmt3(i.level_sigma * i.rms / i.dark_rms)} × dark rms` : "");
   }
 }
 function setLevel(m, v, source = null) {
@@ -2780,6 +2781,7 @@ function renderKinetic() {
   $("#kin-solvent").checked = !!st.solvent;
   $("#kin-kappa").checked = !!st.kappa;
   if (document.activeElement !== $("#kin-level")) $("#kin-level").value = st.level;
+  $("#kin-scale").value = st.scale || "noise";
   if (document.activeElement !== $("#kin-radius")) $("#kin-radius").value = st.radius;
   $("#kin-fit").value = st.fit;
   $("#kin-log").checked = KIN.logX;
@@ -3074,6 +3076,7 @@ $("#kin-dmin").onchange = (e) => cmd("kinetic_options", { d_min: +e.target.value
 $("#kin-solvent").onchange = (e) => cmd("kinetic_options", { solvent: e.target.checked });
 $("#kin-kappa").onchange = (e) => cmd("kinetic_options", { kappa: e.target.checked });
 $("#kin-level").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { level: +e.target.value });
+$("#kin-scale").onchange = (e) => cmd("kinetic_options", { scale: e.target.value });
 $("#kin-radius").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { radius: +e.target.value });
 $("#kin-fit").onchange = async (e) => { await cmd("kinetic_options", { fit: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
 $("#kin-log").onchange = (e) => { KIN.logX = e.target.checked; try { localStorage.setItem("moorlight.kinLog", KIN.logX ? "1" : "0"); } catch {} renderKinPlot(); renderRun(); };

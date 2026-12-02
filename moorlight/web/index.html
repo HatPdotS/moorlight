@@ -201,7 +201,7 @@
             <option value="W_InVa">inverse variance (W_InVa)</option><option value="W_Q">q (W_Q)</option><option value="none">none</option></select>
           <label title="resolution cut-off (Å); empty: all data">d<sub>min</sub> <input id="kin-dmin" type="number" step="0.1" min="0" style="width:52px" placeholder="all"></label></div>
         <div class="row"><label title="a bulk-solvent term in the scaler of the phase model; off for crystals whose voids are modelled atom by atom"><input type="checkbox" id="kin-solvent"> bulk solvent</label>
-          <label title="scale each data set's sigmas by kappa, measured from its half-set merges (name_half1.mtz / name_half2.mtz next to it): levels, trace errors and the decomposition's noise"><input type="checkbox" id="kin-kappa"> κ from half-sets</label></div>
+          <label title="off: the sigmas are trusted (TorchSX merges). On: scale each data set's sigmas by kappa, measured from its half-set merges (name_half1.mtz / name_half2.mtz next to it)"><input type="checkbox" id="kin-kappa"> κ from half-sets</label></div>
         <div class="row"><button id="kin-compute">Compute difference maps</button><button id="kin-cancel" class="hidden">Cancel</button></div>
         <div id="kin-job" class="hint"></div>
         <h3>Delay series</h3>
@@ -209,7 +209,9 @@
           <input type="range" id="kin-slider" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Delay">
           <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button></div>
         <div class="row"><span id="kin-current" style="flex:1"></span>
-          <label title="contour of every series map, in noise SD (noise from SIGdF, so the same significance at every delay)">level ± <input id="kin-level" type="number" step="0.5" min="0.5" style="width:52px"> SD</label></div>
+          <label title="contour of the series, run and decomposition maps">level ± <input id="kin-level" type="number" step="any" min="0" style="width:56px"></label>
+          <select id="kin-scale" title="what the level is measured in; switching keeps the shown contour where it is">
+            <option value="noise">noise SD (sigmas)</option><option value="rms">map rms</option><option value="dark">× dark rms</option></select></div>
         <h3>Kinetic run <span class="hint" id="kin-run-name"></span></h3>
         <div class="row"><button id="kin-run-open">Open run…</button><button id="kin-run-close" class="hidden">Close run</button></div>
         <div id="kin-run" class="hidden">

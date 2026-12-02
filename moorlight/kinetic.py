@@ -13,10 +13,14 @@ both data files, the phase model's coordinates, the dictionaries and the options
 again and nothing else does.
 
 Levels of the series are in noise SD: each map's noise rms from SIGdF (times the weight) by Parseval, so one level
-is the same significance at every delay. Merged sigmas are often too small; when a data set's random half-set merges
-lie next to it (``<name>_half1.mtz`` / ``<name>_half2.mtz``), the factor kappa^2 on its variance is measured from them
-and the noise (levels, trace errors, the decomposition's noise reference) uses sigma x kappa, per data set and for the
-reference, as the protocol's Coot sessions do. A trace is the mean of a map in a sphere at a site, in the same noise SD,
+is the same significance at every delay. The sigmas are trusted as they are (TorchSX merges). Optionally (``kappa``,
+off by default) a factor kappa^2 on each data set's variance is measured from its random half-set merges
+(``<name>_half1.mtz`` / ``<name>_half2.mtz`` next to it) and the noise uses sigma x kappa.
+
+Contour scale (``scale``): the series, run and decomposition maps are contoured at one level in one of three units:
+``noise`` (noise SD from the reciprocal-space sigmas), ``rms`` (each map's own rms, Coot's sigma) or ``dark`` (the rms
+of the reference's density, |Fo_dark| on the same phases with the same weight, so the level is a fraction of the dark
+density). A trace is the mean of a map in a sphere at a site, in the same noise SD,
 with the error of that sphere mean from SIGdF (the sphere's transform per reflection), for every map of the series.
 """
 from __future__ import annotations
@@ -36,6 +40,7 @@ from .commands import command
 from .maps import XMap, _rms_estimate
 
 WEIGHTS = ("W_InVa", "W_Q", "none")
+SCALES = ("noise", "rms", "dark")
 FITS = ("none", "step", "decay", "rise_decay")
 CACHE_VERSION = 1
 
@@ -326,7 +331,7 @@ def inverse_variance_weights(sig):
     return normalise_mean_one(_inverse_variance(torch.as_tensor(np.asarray(sig, dtype=np.float64)))).numpy()
 
 
-def write_run_mtz(path, cell, sg, hkl, obs, mod, sig_light, sig_dark, phi):
+def write_run_mtz(path, cell, sg, hkl, obs, mod, sig_light, sig_dark, phi, f_dark):
     """Map coefficients of one data set of a kinetic run: observed, model and residual differences, their sigma (and
     the light and dark sigmas it is made of), TorchRef's inverse-variance weight, and the dark model's phases."""
     sig = np.sqrt(sig_light ** 2 + sig_dark ** 2)
@@ -335,10 +340,10 @@ def write_run_mtz(path, cell, sg, hkl, obs, mod, sig_light, sig_dark, phi):
     mtz.set_cell_for_all(cell)
     mtz.add_dataset("kinetic run")
     for label, typ in (("dF_obs", "F"), ("dF_model", "F"), ("dF_resid", "F"), ("SIGdF", "Q"), ("SIG_light", "Q"),
-                       ("SIG_dark", "Q"), ("W_InVa", "W"), ("PHI", "P")):
+                       ("SIG_dark", "Q"), ("W_InVa", "W"), ("PHI", "P"), ("Fo_dark", "F")):
         mtz.add_column(label, typ)
     data = np.column_stack([hkl.astype(np.float32), obs, mod, obs - mod, sig, sig_light, sig_dark,
-                            inverse_variance_weights(sig), phi])
+                            inverse_variance_weights(sig), phi, f_dark])
     mtz.set_data(data.astype(np.float32))
     mtz.update_reso()
     tmp = path + ".part"
@@ -364,7 +369,8 @@ class KineticMixin:
     def _kinetic_init(self):
         self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
                     "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
-                    "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": True}
+                    "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": False,
+                    "scale": "noise"}
         self._svd = None
         self._kin_thread = None
 
@@ -377,6 +383,7 @@ class KineticMixin:
         if job:
             job.pop("cancel", None)
         return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": k["reference"], "kappa": k["kappa"],
+                "scale": k["scale"],
                 "phase_model": k["phase_model"], "weight": k["weight"], "d_min": k["d_min"], "solvent": k["solvent"],
                 "level": k["level"], "radius": k["radius"], "fit": k["fit"],
                 "series": [{"dataset": x.kin_ds, "map": x.id, "delay": self.kin["datasets"][x.kin_ds]["delay"],
@@ -573,13 +580,30 @@ class KineticMixin:
              "none. solvent: bulk-solvent term in the scaler. level: series contour in noise SD. radius: trace sphere (Å).",
              {"phase_model": ("integer", "molecule id"), "weight": ("string", "W_InVa, W_Q or none"),
               "d_min": ("number", "resolution cut-off (Å); 0 for all data"), "solvent": ("boolean", ""),
-              "level": ("number", "series level in noise SD"), "radius": ("number", "trace sphere radius (Å)"),
+              "level": ("number", "level of the series, run and decomposition maps, in the units of scale"), "radius": ("number", "trace sphere radius (Å)"),
               "fit": ("string", f"trace fit: {', '.join(FITS)}"),
               "trace_source": ("string", "traces from the delay series or from the kinetic run"),
-              "kappa": ("boolean", "scale the sigmas by kappa from the data sets' half-set merges (default true)")})
+              "kappa": ("boolean", "scale the sigmas by kappa from the data sets' half-set merges (default false: the "
+                                   "sigmas are trusted)"),
+              "scale": ("string", "contour scale of the series, run and decomposition maps: noise (noise SD from the "
+                                  "sigmas), rms (each map's rms) or dark (rms of the reference's density); the level is "
+                                  "converted so the shown contour stays where it is")})
     def kinetic_options(self, phase_model=None, weight=None, d_min=None, solvent=None, level=None, radius=None, fit=None,
-                        trace_source=None, kappa=None):
+                        trace_source=None, kappa=None, scale=None):
         k = self.kin
+        if scale is not None and scale != k["scale"]:
+            if scale not in SCALES:
+                raise ValueError(f"scale must be one of {', '.join(SCALES)}")
+            maps = self._kin_maps(svd=True)
+            ref = next((x for x in maps if x.visible), maps[0] if maps else None)
+            if ref is not None:            # the shown contour stays where it is
+                old, new = self._unit(ref), self._unit(ref, scale)
+                if old and new:
+                    k["level"] = float(f"{k['level'] * old / new:.3g}")
+            k["scale"] = scale
+            if level is None:
+                self._apply_level()
+                self.push_maps()
         if kappa is not None and bool(kappa) != k["kappa"]:
             k["kappa"] = bool(kappa)
             self._apply_kappa()
@@ -605,11 +629,10 @@ class KineticMixin:
                 raise ValueError(f"fit must be one of {', '.join(FITS)}")
             k["fit"] = fit
         if level is not None:
-            k["level"] = max(0.1, float(level))
+            k["level"] = max(1e-3, float(level))
             self._apply_level()
             for x in self._kin_maps(svd=True):
-                if x.noise and x.rms:
-                    x.level_sigma = k["level"] * x.noise / x.rms
+                self._set_level(x)
             self.push_maps()
         self.push_kinetic()
         return {key: k[key] for key in ("phase_model", "weight", "d_min", "solvent", "level", "radius", "fit")}
@@ -654,7 +677,7 @@ class KineticMixin:
         ref_digest = _digest(ref["path"])
 
         def run():
-            kd = self._kappa2(ref)
+            kd = self._kappa2(ref) if self.kin["kappa"] else None
             for d in todo:
                 if job["cancel"]:
                     break
@@ -677,7 +700,7 @@ class KineticMixin:
                                        "data": self._origin(d["path"]), "columns": d["columns"],
                                        "phase_model": final, "dictionaries": opts["cifs"], "d_min": opts["d_min"],
                                        "bulk_solvent": opts["solvent"], "torchref": tr_version, **r}, fh, indent=1)
-                    self._add_series_map(d, out, opts["weight"], self._kappa2(d), kd)
+                    self._add_series_map(d, out, opts["weight"], self._kappa2(d) if self.kin["kappa"] else None, kd)
                 except Exception as e:
                     job["failed"].append(f"{d['name']}: {type(e).__name__}: {e}")
                 job["done"] += 1
@@ -688,7 +711,7 @@ class KineticMixin:
             known = [d for d in todo if d.get("kappa2")]
             kap = (f"; κ² from half-sets: reference {kd:.2f}, data sets {min(d['kappa2'] for d in known):.2f} to "
                    f"{max(d['kappa2'] for d in known):.2f}" if kd and known else
-                   "; no half-set merges found: sigmas as given" if not known else "")
+                   "; no half-set merges found: sigmas as given" if self.kin["kappa"] and not known else "")
             job["message"] = (f"{job['done'] - len(job['failed'])} of {job['total']} difference maps "
                               f"({job['cached']} from the cache) in {took:.0f} s{kap}"
                               + (" (cancelled)" if job["cancel"] else "")
@@ -763,7 +786,11 @@ class KineticMixin:
 
     def _apply_kappa(self):
         """The series maps' noise after a change of the kappa option (levels in noise SD follow)."""
+        ref = self.kin["datasets"].get(self.kin["reference"])
         for x in self._series_all():
+            if self.kin["kappa"]:
+                x.kappa_l = self._kappa2(self.kin["datasets"][x.kin_ds])
+                x.kappa_d = self._kappa2(ref) if ref else None
             x.kappa2 = self._noise_factor(x)
             x.noise = x.noise_sigmas * np.sqrt(x.kappa2)
         self._apply_level()
@@ -787,6 +814,7 @@ class KineticMixin:
         x.sig = sig
         x.kappa_l, x.kappa_d = kl, kd
         x.noise_sigmas = _rms_estimate(mtz, sig)
+        x.dark_rms = _rms_estimate(mtz, "Fo_dark" if weight == "none" else f"Fo_dark*{weight}")
         x.kappa2 = self._noise_factor(x)
         x.noise = x.noise_sigmas * np.sqrt(x.kappa2)
         x.visible = False
@@ -800,7 +828,7 @@ class KineticMixin:
                 if self.refinement_map == old.id:
                     self.refinement_map = None
             self.maps[x.id] = x
-            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            self._set_level(x)
             self.push_maps()
 
     def _kin_maps(self, svd=False):
@@ -813,10 +841,24 @@ class KineticMixin:
         for x in self._kin_maps():
             x.visible = x is shown
 
+    def _unit(self, x, scale=None):
+        """What one unit of the Kinetic tab's level is for map x, in map units: its noise SD (from the sigmas), its rms,
+        or the rms of the dark density (noise SD for maps without one, e.g. decomposition components)."""
+        scale = scale or self.kin["scale"]
+        if scale == "rms":
+            return x.rms
+        if scale == "dark" and getattr(x, "dark_rms", None):
+            return x.dark_rms
+        return x.noise or x.rms
+
+    def _set_level(self, x):
+        u = self._unit(x)
+        if u and x.rms:
+            x.level_sigma = self.kin["level"] * u / x.rms
+
     def _apply_level(self):
-        for x in self._series():
-            if x.rms and x.noise:
-                x.level_sigma = self.kin["level"] * x.noise / x.rms
+        for x in self._kin_maps(svd=True):
+            self._set_level(x)
 
     def _show_index(self, series, i):
         for j, x in enumerate(series):
@@ -827,7 +869,7 @@ class KineticMixin:
              "from the current one (+1 / -1), or the one nearest a delay. level sets the series contour in noise SD.",
              {"index": ("integer", "0-based position in the series (sorted by delay)"),
               "step": ("integer", "+1 next delay, -1 previous"), "delay": ("string", "nearest to this delay"),
-              "level": ("number", "contour in noise SD for every map of the series")}, view_only=True)
+              "level": ("number", "contour of every map of the series, in the units of the scale option")}, view_only=True)
     def kinetic_series(self, index=None, step=None, delay=None, level=None):
         series = self._series()
         if not series:
@@ -845,7 +887,7 @@ class KineticMixin:
             i = cur
         i = min(max(i, 0), len(series) - 1)
         if level is not None:
-            self.kin["level"] = max(0.1, float(level))
+            self.kin["level"] = max(1e-3, float(level))
         self.kin["index"] = i
         self._apply_level()
         self._show_index(series, i)
@@ -855,8 +897,8 @@ class KineticMixin:
         x = series[i]
         d = self.kin["datasets"][x.kin_ds]
         return {"index": i, "of": len(series), "map": x.id, "name": d["name"], "delay": d["delay"],
-                "delay_text": fmt_delay(d["delay"]), "level_noise_sd": self.kin["level"],
-                "level_abs": self.kin["level"] * x.noise}
+                "delay_text": fmt_delay(d["delay"]), "level": self.kin["level"], "scale": self.kin["scale"],
+                "level_abs": self.kin["level"] * self._unit(x)}
 
     # ---------------------------------------------------------------- traces
     @command("Kinetic: trace of a site over the delay series: the mean of every series map in a sphere at an atom (or "
@@ -1048,7 +1090,7 @@ class KineticMixin:
                 expl[part] = float((xo - xr) / (xo - n)) if xo > n else None
             out = os.path.join(cache, f"{k}.mtz")
             write_run_mtz(out, cell, sg, hkl[ok], obs[ok], mod[ok], pred["sigma"][i][ok], pred["sigma"][j][ok],
-                          phases[ok])
+                          phases[ok], pred["f_obs"][j][ok])
             delay = next((dd["delay"] for dd in self.kin["datasets"].values() if dd["name"] == k), None)
             if delay is None:
                 delay = delays.get(k, _pair_delay(k))
@@ -1109,6 +1151,7 @@ class KineticMixin:
         x.path = q["mtz"]
         x.noise = _rms_estimate(mtz, "SIGdF" + w)
         x.sig = "SIGdF" + w
+        x.dark_rms = _rms_estimate(mtz, "Fo_dark" + w) if "Fo_dark" in [c.label for c in mtz.columns] else None
         x.kin_run = True
         x.visible = bool(show)
         with self.lock:
@@ -1120,7 +1163,7 @@ class KineticMixin:
                     self.diff_map = x.id
             self.maps[x.id] = x
             run["map"] = x.id
-            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            self._set_level(x)
             if show:
                 self._show_only(x)             # one kinetic difference map at a time
         self.push_maps()
@@ -1349,7 +1392,7 @@ class KineticMixin:
         x.kin_svd = k + 1
         with self.lock:
             x.visible = True
-            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            self._set_level(x)
             for old in [o for o in self.maps.values() if getattr(o, "kin_svd", None) == k + 1]:
                 x.radius, x.level_sigma = old.radius, old.level_sigma
                 self.maps.pop(old.id)
@@ -1399,7 +1442,8 @@ class KineticMixin:
                 if m is None:
                     m = self.molecules[self.load_model(p)["mol"]]
             self.kin["phase_model"] = m.id
-        opts = {key: k[key] for key in ("weight", "d_min", "solvent", "level", "radius", "fit", "kappa") if key in k}
+        opts = {key: k[key] for key in ("weight", "d_min", "solvent", "level", "radius", "fit", "kappa", "scale")
+                if key in k}
         if opts:
             self.kinetic_options(**opts)
         if k.get("run"):
@@ -1419,6 +1463,7 @@ class KineticMixin:
         if not k["datasets"] and not k["run"]:
             return None
         out = {"datasets": [], "weight": k["weight"], "solvent": k["solvent"], "level": k["level"], "kappa": k["kappa"],
+               "scale": k["scale"],
                "radius": k["radius"], "fit": k["fit"]}
         if k["d_min"]:
             out["d_min"] = k["d_min"]
