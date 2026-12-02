@@ -134,7 +134,7 @@
         <button data-tab="analysis">Peaks</button>
         <button data-tab="kinetic">Kinetic</button>
         <button data-tab="svd" title="Decomposition of a set of difference maps (SVD, …)">Decomp</button>
-        <button data-tab="plots" title="Plots of traces and other data (from you, the Claude chat or scripts)">Plots</button>
+        <button data-tab="ana" title="Analysis: sites, measurements over the delays, results with versions, recorder (as in Fiji)">Analysis</button>
         <button data-tab="chat">Claude</button>
       </div>
       <div id="tab-display" class="tab">
@@ -238,7 +238,7 @@
           <label title="sphere radius">r <input id="kin-radius" type="number" step="0.1" min="0.1" style="width:48px"> Å</label>
           <select id="kin-fit" title="fit to the trace">
             <option value="none">no fit</option><option value="step">step (rise)</option><option value="decay">decay + plateau</option><option value="rise_decay">rise + decay</option></select></div>
-        <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-plot-add" title="Add this trace to the current plot (Plots tab)">Add to plot</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
+        <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-site-add" title="Keep this site in the Analysis tab (with this radius)">Add as site</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
         <div id="kin-plot"></div>
         <div id="kin-fitres" class="hint"></div>
       </div>
@@ -266,22 +266,51 @@
           <div id="svd-comps"></div>
         </details>
       </div>
-      <div id="tab-plots" class="tab hidden">
-        <div class="row"><select id="pl-select" style="flex:1" aria-label="Plot"></select>
-          <button id="pl-delete" title="Delete this plot">Delete</button></div>
-        <div id="pl-empty" class="hint">No plots yet. Trace a site in the Kinetic tab and press Add to plot, or ask the Claude chat
-          to plot traces (it can send several at once).</div>
-        <div id="pl-body" class="hidden">
-          <div class="row"><input id="pl-title" style="flex:1" spellcheck="false" aria-label="Plot title" title="title (Enter)"></div>
-          <div id="pl-plot"></div>
-          <div id="pl-legend" class="hint"></div>
-          <div class="row"><label><input type="checkbox" id="pl-log"> log x</label><label title="each series divided by its largest |value| (of its fit curve if it has one)"><input type="checkbox" id="pl-norm"> normalise</label>
-            <label><input type="checkbox" id="pl-err"> error bars</label><label><input type="checkbox" id="pl-fits"> fits</label></div>
-          <h3>Series</h3>
-          <div id="pl-series"></div>
-          <div class="row"><button id="pl-save" title="PNG (300 dpi) and SVG with matplotlib, and CSV, in the figure folder">Save figure</button>
-            <button id="pl-csv" title="Copy the shown series as CSV">Copy CSV</button><span id="pl-msg" class="hint" style="flex:1"></span></div>
+      <div id="tab-ana" class="tab hidden">
+        <details class="decomp" data-key="sites" open>
+          <summary>Sites <span class="hint">regions to measure, as Fiji's ROI Manager</span></summary>
+          <div id="ana-sites"></div>
+          <div class="row"><button id="ana-site-add" title="One site from the labelled atoms (the union of their spheres)">Add selection</button>
+            <button id="ana-site-each" title="One site per labelled atom">Add each atom</button>
+            r <input id="ana-radius" type="number" step="0.1" min="0.1" style="width:50px" aria-label="Site radius (Å)"> Å
+            <span style="flex:1"></span><button id="ana-site-clear" title="Remove every site">Remove all</button></div>
+        </details>
+        <details class="decomp" data-key="measure" open>
+          <summary>Measure <span class="hint">sites over the delays, as Multi Measure</span></summary>
+          <div class="row" id="ana-q"></div>
+          <div class="row"><label>from <select id="ana-src"><option value="series">the delay series</option>
+              <option value="run">the kinetic run (observed and model)</option></select></label>
+            <label>fit <select id="ana-fit"><option value="none">none</option><option value="step">step</option>
+              <option value="decay">decay + plateau</option><option value="rise_decay">rise + decay</option></select></label></div>
+          <div class="row"><button id="ana-measure">Measure</button><span id="ana-msg" class="hint" style="flex:1"></span></div>
+        </details>
+        <details class="decomp" data-key="results" open>
+          <summary>Results <span class="hint">every table, with versions</span></summary>
+          <div id="ana-results"></div>
+        </details>
+        <div id="ana-open" class="hidden">
+          <div class="row"><input id="ana-name" style="flex:1" spellcheck="false" aria-label="Result name">
+            <select id="ana-ver" aria-label="Version"></select><button id="ana-star" title="Star">☆</button></div>
+          <div id="ana-meta" class="hint"></div>
+          <div id="ana-plot"></div>
+          <div id="ana-legend" class="hint"></div>
+          <div class="row">x <select id="ana-x" aria-label="x column"></select>
+            <label><input type="checkbox" id="ana-log"> log x</label><label title="each series divided by its largest |value| (of its fit if it has one)"><input type="checkbox" id="ana-norm"> normalise</label>
+            <label><input type="checkbox" id="ana-err"> errors</label><label><input type="checkbox" id="ana-fits"> fits</label></div>
+          <div id="ana-ycols" class="ana-cols"></div>
+          <div id="ana-summary" class="hint"></div>
+          <div class="row"><button id="ana-rerun" title="Run the recorded command again: a new version">Rerun</button>
+            <button id="ana-rerun-edit" title="Run again with changed arguments: a new version">Rerun with…</button>
+            <button id="ana-figure" title="PNG (300 dpi) and SVG with matplotlib, and CSV, in the figure folder">Save figure</button>
+            <button id="ana-csv">Copy CSV</button><span style="flex:1"></span><button id="ana-del" title="Delete this version (or the result if it has one)">Delete</button></div>
+          <textarea id="ana-note" rows="2" placeholder="note on this version (saved when you leave the field)"></textarea>
+          <details><summary class="hint">Table</summary><div id="ana-table" class="ana-table"></div></details>
         </div>
+        <details class="decomp" data-key="recorder">
+          <summary>Recorder <span class="hint">every analysis command, as Fiji's Macro Recorder</span></summary>
+          <div id="ana-rec" class="ana-rec"></div>
+          <div class="row"><button id="ana-rec-copy" title="The commands as a script for moorlight cmd">Copy as script</button></div>
+        </details>
       </div>
       <div id="tab-chat" class="tab hidden">
         <div id="chat-log"></div>

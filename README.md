@@ -195,11 +195,15 @@ traces of a site against delay, and a view of a kinetic refinement run.
   picked; the series and the run then show one map at a time.
 - Unticked data sets stay loaded but leave the series, traces and SVD. *Hide all* (Maps heading) hides every map.
 
-- **Plots** (side tab): x/y data sent by you (*Add to plot* under the trace), by the Claude chat or by scripts:
-  `plot_traces` traces several sites into one plot with their fits, `plot_add_trace` adds the current trace,
-  `plot_new` / `plot_add` take any x/y data (errors and a curve optional). The tab overlays a plot's series with a
-  legend (show / hide, labels, log x, normalise, error bars, fits); *Save figure* writes PNG (300 dpi) and SVG made
-  with matplotlib and the numbers as CSV into the figure folder (`plot_save`). Plots live as long as the viewer runs.
+- **Analysis** (side tab, after Fiji): **Sites** (as the ROI Manager): named regions, from the labelled atoms (one site,
+  or one per atom) or a point, each with a radius. **Measure** (as Set Measurements + Multi Measure on a stack):
+  mean (with its error), integral, min, max, positive and negative integral of every site in every map of the delay
+  series or of the kinetic run (observed and model), in the Kinetic tab's contour scale, with an optional fit.
+  **Results**: an index of tables, each with versions (Rerun / Rerun with… add a version, the old ones stay), its
+  parameters and command, a plot of chosen columns, a summary, a note, Save figure (PNG + SVG with matplotlib, CSV)
+  and Copy CSV. Decomposition runs and tables from Claude (`analysis_put`) are results too. **Recorder** (as the Macro
+  Recorder): every analysis command with who sent it; Copy as script. Kept in `<workdir>/.moorlight/analysis/`
+  (index.json and a CSV per version), so it survives restarts. Commands `analysis_*` for Claude and scripts.
 - Decomposition modes open at 3 × their map rms and keep their own level (not the series level).
 
 All of it is in session manifests: a `kinetic` block lists the data sets (paths, delays, the reference), the model for

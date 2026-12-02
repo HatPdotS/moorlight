@@ -172,7 +172,7 @@ function onServer(m) {
     case "select": applySelect(m); break;
     case "tour": renderTour(m); break;
     case "kinetic": setKinetic(m.state); break;
-    case "plots": setPlots(m.state); break;
+    case "analysis": setAnalysis(m.state); break;
     case "log": addLog(m.text); break;
     case "status": status(m.text); if (!$("#open-dlg").classList.contains("hidden")) openMsg(m.text); break;
     case "rsr_start": startRSR(m); renderUndo(); break;
@@ -2776,7 +2776,7 @@ function showSideTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   if (name === "kinetic") { renderKinPlot(); renderRun(); }
   if (name === "svd") renderSvd();
-  if (name === "plots") { $("#tabs [data-tab=plots]").classList.remove("pulse"); renderPlots(); }
+  if (name === "ana") { $("#tabs [data-tab=ana]").classList.remove("pulse"); renderAnalysis(); }
 }
 function setKinetic(st) {
   const prev = KIN.st && KIN.st.index != null ? KIN.st.series[KIN.st.index]?.map : null;
@@ -3254,102 +3254,194 @@ $("#svd-run").onclick = async () => {
 };
 $("#btn-kin-svd").onclick = () => showSideTab("svd");
 
-// ------------------------------------------------------------------- plots
-// The Plots tab: plots of x/y series sent by the user (Add to plot), the Claude chat or scripts (plot_* commands).
-const PL = { st: null, shown: null, logX: null };
-function setPlots(st) {
-  const before = PL.st?.plots.length ?? 0;
-  PL.st = st;
-  if (st.current != null && (PL.shown == null || st.plots.length > before || !st.plots.some((p) => p.id === PL.shown))) PL.shown = st.current;
-  if (st.plots.length > before && before >= 0 && PL.st) $("#tabs [data-tab=plots]").classList.add("pulse");
-  renderPlots();
+// ------------------------------------------------------------------- analysis
+// The Analysis tab (as Fiji's ROI Manager, Set Measurements, Multi Measure, Results and Macro Recorder): sites,
+// measurements over the delays, an index of results with versions, and the recorder. Server: analysis.py.
+const ANA = { st: null, lastCount: 0 };
+const ANA_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#c03ea8", "#e0a21a", "#6b5bd6", "#d6402a", "#1a9fb0", "#7a8a2a", "#8a8985"];
+const ANA_Q = { mean: "mean", integral: "integral", min: "min", max: "max", pos: "+ integral", neg: "− integral" };
+function setAnalysis(st) {
+  const n = st.results.length;
+  if (ANA.st && n > ANA.lastCount && $("#tab-ana").classList.contains("hidden")) $("#tabs [data-tab=ana]").classList.add("pulse");
+  ANA.lastCount = n;
+  ANA.st = st;
+  renderAnalysis();
 }
-const curPlot = () => PL.st?.plots.find((p) => p.id === PL.shown) || null;
-const plNorm = (s) => {
-  const src = s.curve ? s.curve.y : s.y;
-  const m = Math.max(0, ...src.filter((v) => Number.isFinite(v)).map(Math.abs));
-  return m > 0 ? m : 1;
-};
-function renderPlots() {
-  const st = PL.st;
-  const sel = $("#pl-select");
-  sel.innerHTML = (st?.plots || []).map((p) => `<option value="${p.id}">${p.id}: ${escHtml(p.title)} (${p.series.length})</option>`).join("");
-  const pl = curPlot();
-  $("#pl-empty").classList.toggle("hidden", !!pl);
-  $("#pl-body").classList.toggle("hidden", !pl);
-  $("#pl-delete").disabled = !pl;
-  if (!pl) return;
-  sel.value = String(pl.id);
-  if (document.activeElement !== $("#pl-title")) $("#pl-title").value = pl.title;
-  const logX = pl.xlog ?? KIN.logX;
-  $("#pl-log").checked = !!logX;
-  $("#pl-norm").checked = !!pl.options.normalize;
-  $("#pl-err").checked = !!pl.options.errors;
-  $("#pl-fits").checked = !!pl.options.fits;
-  // series list
-  const box = $("#pl-series");
-  box.innerHTML = "";
-  for (const s of pl.series) {
+function renderAnalysis() {
+  const st = ANA.st;
+  if (!st) return;
+  // sites
+  const sb = $("#ana-sites");
+  sb.innerHTML = st.sites.length ? "" : `<div class="hint">No sites: label atoms in the view, then Add selection (or Add each atom).</div>`;
+  for (const site of st.sites) {
     const row = document.createElement("div");
     row.className = "item";
-    row.innerHTML = `<input type="checkbox" ${s.visible ? "checked" : ""} title="show"><span class="swatch" style="background:${s.color}"></span>` +
-      `<input class="pl-label" spellcheck="false" style="flex:1"><span class="hint">${s.x.length} pts</span><button title="Remove this series">×</button>`;
-    const [cb, lab] = row.querySelectorAll("input");
-    lab.value = s.label;
-    cb.onchange = () => cmd("plot_set", { plot: String(pl.id), series: s.id, visible: cb.checked });
-    lab.onchange = () => cmd("plot_set", { plot: String(pl.id), series: s.id, label: lab.value });
-    lab.addEventListener("keydown", (e) => { if (e.key === "Enter") lab.blur(); });
-    row.querySelector("button").onclick = () => cmd("plot_remove", { plot: String(pl.id), series: s.id });
-    if (s.meta?.fit) {
-      const f = s.meta.fit, ps = Object.entries(f.params || {}).filter(([, v]) => !v.fixed).map(([k, v]) =>
-        `${PARAM_NAMES[k] || k} ${["t0", "width", "tau"].includes(k) ? fmtDelay(v.value) : v.value.toFixed(2)}`);
-      row.title = `${f.formula}: ${ps.join(", ")}; χ²/dof ${f.chi2_per_dof?.toFixed(2)}`;
-    }
-    box.appendChild(row);
+    row.innerHTML = `<input type="checkbox" ${site.use !== false ? "checked" : ""} title="measured"><input class="ana-site-name" spellcheck="false" style="flex:1">` +
+      `<span class="hint">${site.atoms.length ? `${site.atoms.length} atom${site.atoms.length > 1 ? "s" : ""}` : "point"}, r</span>` +
+      `<input type="number" step="0.1" min="0.1" style="width:46px" title="radius (Å)">` +
+      `<button title="Centre on it and label its atoms">show</button><button title="Remove">×</button>`;
+    const [use, nm, rad] = row.querySelectorAll("input");
+    const [show, del] = row.querySelectorAll("button");
+    nm.value = site.name; rad.value = site.radius;
+    nm.title = site.atoms.join(", ") || JSON.stringify(site.xyz);
+    use.onchange = () => cmd("analysis_site_set", { site: String(site.id), use: use.checked });
+    nm.onchange = () => cmd("analysis_site_set", { site: String(site.id), name: nm.value });
+    rad.onchange = () => +rad.value > 0 && cmd("analysis_site_set", { site: String(site.id), radius: +rad.value });
+    show.onclick = () => cmd("analysis_site_show", { site: String(site.id) });
+    del.onclick = () => cmd("analysis_site_remove", { sites: [String(site.id)] });
+    sb.appendChild(row);
   }
-  if ($("#tab-plots").classList.contains("hidden")) return;
+  if (document.activeElement !== $("#ana-radius")) $("#ana-radius").value = KIN.st?.radius ?? 0.6;
+  // measure settings
+  const qb = $("#ana-q");
+  qb.innerHTML = Object.entries(ANA_Q).map(([k, t]) => `<label><input type="checkbox" data-q="${k}" ${st.quantities.includes(k) ? "checked" : ""}> ${t}</label>`).join("");
+  qb.querySelectorAll("input").forEach((i) => (i.onchange = () => cmd("analysis_options", { quantities: [...qb.querySelectorAll("input:checked")].map((x) => x.dataset.q) })));
+  $("#ana-src").value = st.source; $("#ana-fit").value = st.fit;
+  $("#ana-src").querySelector("option[value=run]").disabled = !KIN.st?.run;
+  // results index
+  const rb = $("#ana-results");
+  rb.innerHTML = st.results.length ? "" : `<div class="hint">No results yet: Measure, the Decomp tab or Claude make them.</div>`;
+  for (const r of st.results) {
+    const row = document.createElement("div");
+    row.className = "item ana-res" + (st.open?.id === r.id ? " ana-cur" : "");
+    row.innerHTML = `<span class="ana-starmark">${r.star ? "★" : ""}</span><span class="name"></span>` +
+      `<span class="hint">${r.kind} · v${r.current}${r.versions > 1 ? `/${r.versions}` : ""} · ${r.rows}×${r.columns} · ${escHtml(r.by || "")}</span>`;
+    row.querySelector(".name").textContent = `${r.id}: ${r.name}`;
+    row.title = `made ${r.created || ""} by ${r.by || ""}`;
+    row.onclick = () => cmd("analysis_set", { result: String(r.id), open: true });
+    rb.appendChild(row);
+  }
+  // recorder
+  $("#ana-rec").innerHTML = st.recorder.slice(-40).reverse().map((e) => `<div class="ana-rec-row"><span class="hint">${escHtml(e.time.slice(11))} ${escHtml(e.by)}</span> <code>${escHtml(e.command)}</code> <span class="hint">${escHtml(JSON.stringify(Object.fromEntries(Object.entries(e.args || {}).filter(([, v]) => v != null))).slice(0, 160))}</span></div>`).join("")
+    || `<div class="hint">Nothing recorded yet.</div>`;
+  renderAnaOpen();
+}
+function anaSeries(ver) {
+  const cols = ver.columns, p = ver.plot || {}, xi = cols.indexOf(p.x || cols[0]);
+  return (p.y || []).filter((c) => cols.includes(c)).map((c, k) => {
+    const yi = cols.indexOf(c), ec = (p.err || {})[c], ei = ec ? cols.indexOf(ec) : -1;
+    const pts = ver.rows.map((r) => ({ x: r[xi], y: r[yi], e: ei >= 0 ? r[ei] : null, name: r[1] }))
+      .filter((q) => typeof q.x === "number" && typeof q.y === "number" && Number.isFinite(q.x) && Number.isFinite(q.y));
+    return { label: c, color: ANA_COLORS[k % ANA_COLORS.length], pts, curve: (p.curves || {})[c], model: c.endsWith(":model") };
+  });
+}
+function renderAnaOpen() {
+  const r = ANA.st?.open, box = $("#ana-open");
+  box.classList.toggle("hidden", !r);
+  if (!r) return;
+  const ver = r.version, p = ver.plot || {}, o = p.options || {};
+  if (document.activeElement !== $("#ana-name")) $("#ana-name").value = r.name;
+  $("#ana-ver").innerHTML = r.version_list.map((v) => `<option value="${v.v}">v${v.v} · ${escHtml(v.by || "")} · ${escHtml((v.created || "").slice(5, 16))}</option>`).join("");
+  $("#ana-ver").value = String(ver.v);
+  $("#ana-star").textContent = r.star ? "★" : "☆";
+  const args = Object.entries((ver.command || {}).args || {}).filter(([, v]) => v != null).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+  $("#ana-meta").textContent = `${r.kind} · v${ver.v} made ${ver.created || ""} by ${ver.by || ""}` + (ver.command ? ` · ${ver.command.name}(${args})` : "");
+  if (document.activeElement !== $("#ana-note")) $("#ana-note").value = ver.note || "";
+  const xs = $("#ana-x");
+  xs.innerHTML = ver.columns.map((c) => `<option>${escHtml(c)}</option>`).join("");
+  xs.value = p.x || ver.columns[0];
+  const logX = o.xlog ?? KIN.logX;
+  $("#ana-log").checked = !!logX; $("#ana-norm").checked = !!o.normalize; $("#ana-err").checked = o.errors !== false; $("#ana-fits").checked = o.fits !== false;
+  // y columns: the numeric ones (error columns are shown as error bars of theirs)
+  const numeric = ver.columns.filter((c, i) => c !== xs.value && ver.rows.some((row) => typeof row[i] === "number") && !c.endsWith(":mean_err"));
+  $("#ana-ycols").innerHTML = numeric.map((c) => `<label title="${escHtml((ver.units || {})[c] || "")}"><input type="checkbox" data-c="${escHtml(c)}" ${(p.y || []).includes(c) ? "checked" : ""}> ${escHtml(c)}</label>`).join("");
+  $("#ana-ycols").querySelectorAll("input").forEach((i) => (i.onchange = () => {
+    const y = [...$("#ana-ycols").querySelectorAll("input:checked")].map((x) => x.dataset.c);
+    const err = Object.fromEntries(y.filter((c) => c.endsWith(":mean") && ver.columns.includes(c + "_err")).map((c) => [c, c + "_err"]));
+    cmd("analysis_set", { result: String(r.id), y, err });
+  }));
+  $("#ana-summary").textContent = (ver.summary || {}).text || "";
   // the plot
-  const layers = [];
-  for (const s of pl.series.filter((x) => x.visible)) {
-    const f = pl.options.normalize ? plNorm(s) : 1;
-    const pts = s.x.map((x, i) => ({ x, y: s.y[i] / f, e: pl.options.errors && s.err ? s.err[i] / f : 0,
-      title: `${s.label} · ${pl.delay_axis ? fmtDelay(x) : x}: ${(s.y[i] / f).toFixed(3)}${s.err ? ` ± ${(s.err[i] / f).toFixed(3)}` : ""}` }))
-      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-    if (s.kind === "line") layers.push({ kind: "line", color: s.color, data: pts });
-    else layers.push({ kind: "points", color: s.color, r: 2.6, data: pts });
-    if (s.curve && pl.options.fits) layers.push({ kind: "line", color: s.color, width: 1.3, data: s.curve.x.map((x, i) => ({ x, y: s.curve.y[i] / f })) });
+  if (!$("#tab-ana").classList.contains("hidden")) {
+    const layers = [];
+    for (const s of anaSeries(ver)) {
+      const src = s.curve ? s.curve.y : s.pts.map((q) => q.y);
+      const f = o.normalize ? (Math.max(0, ...src.filter(Number.isFinite).map(Math.abs)) || 1) : 1;
+      const data = s.pts.map((q) => ({ x: q.x, y: q.y / f, e: o.errors !== false && q.e ? q.e / f : 0, title: `${s.label} · ${p.delay_axis ? fmtDelay(q.x) : q.x}${q.name ? ` (${q.name})` : ""}: ${(q.y / f).toFixed(3)}` }));
+      if (s.model) layers.push({ kind: "line", color: s.color, dash: "4 3", width: 1.3, data });
+      else layers.push({ kind: "points", color: s.color, r: 2.6, data });
+      if (s.curve && o.fits !== false) layers.push({ kind: "line", color: s.color, width: 1.3, data: s.curve.x.map((x, i) => ({ x, y: s.curve.y[i] / f })) });
+    }
+    if (layers.length) svgPlot($("#ana-plot"), { label: r.name, xlog: logX, xfmt: p.delay_axis ? fmtDelay : (v) => String(+v.toPrecision(4)),
+      xlabel: p.delay_axis ? "delay" : xs.value, ylabel: (o.normalize ? "normalised " : "") + (p.ylabel || ""), height: 250, yInclude: [0], layers });
+    else $("#ana-plot").innerHTML = `<div class="hint">Tick columns below to plot them.</div>`;
+    $("#ana-legend").innerHTML = anaSeries(ver).map((s) => `<span style="color:${s.color}">${s.model ? "- -" : "●"} ${escHtml(s.label)}</span>`).join("  ");
   }
-  svgPlot($("#pl-plot"), { label: pl.title, xlog: logX, xfmt: pl.delay_axis ? fmtDelay : (v) => String(+v.toPrecision(4)),
-    xlabel: pl.xlabel || (pl.delay_axis ? "delay" : "x"), ylabel: (pl.options.normalize ? "normalised " : "") + (pl.ylabel || ""),
-    height: 260, yInclude: [0], layers });
-  $("#pl-legend").innerHTML = pl.series.filter((x) => x.visible).map((s) => `<span style="color:${s.color}">● ${escHtml(s.label)}</span>`).join("  ");
+  // the table (first 200 rows)
+  const fmt = (v) => typeof v === "number" ? (Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : +v.toPrecision(5)) : (v ?? "");
+  $("#ana-table").innerHTML = `<table><thead><tr>${ver.columns.map((c) => `<th title="${escHtml((ver.units || {})[c] || "")}">${escHtml(c)}</th>`).join("")}</tr></thead><tbody>` +
+    ver.rows.slice(0, 200).map((row) => `<tr>${row.map((v) => `<td>${escHtml(fmt(v))}</td>`).join("")}</tr>`).join("") + `</tbody></table>` +
+    (ver.rows.length > 200 ? `<div class="hint">${ver.rows.length - 200} more rows: Copy CSV</div>` : "");
 }
-$("#pl-select").onchange = (e) => { PL.shown = +e.target.value; cmd("plot_set", { plot: e.target.value, current: true }).catch(() => {}); renderPlots(); };
-$("#pl-delete").onclick = () => { const pl = curPlot(); if (pl && confirm(`Delete the plot "${pl.title}"?`)) cmd("plot_remove", { plot: String(pl.id) }); };
-$("#pl-title").onchange = (e) => { const pl = curPlot(); if (pl) cmd("plot_set", { plot: String(pl.id), title: e.target.value }); };
-$("#pl-title").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
-for (const [id, key] of [["#pl-norm", "normalize"], ["#pl-err", "errors"], ["#pl-fits", "fits"], ["#pl-log", "xlog"]]) {
-  $(id).onchange = (e) => { const pl = curPlot(); if (pl) cmd("plot_set", { plot: String(pl.id), [key]: e.target.checked }); };
+const anaOpen = () => ANA.st?.open;
+$("#ana-site-add").onclick = () => cmd("analysis_site_add", { radius: +$("#ana-radius").value || null }).catch(() => {});
+$("#ana-site-each").onclick = () => cmd("analysis_site_add", { radius: +$("#ana-radius").value || null, each: true }).catch(() => {});
+$("#ana-site-clear").onclick = () => ANA.st?.sites.length && confirm(`Remove all ${ANA.st.sites.length} sites?`) && cmd("analysis_site_remove", { sites: "all" });
+$("#ana-src").onchange = (e) => cmd("analysis_options", { source: e.target.value });
+$("#ana-fit").onchange = (e) => cmd("analysis_options", { fit: e.target.value });
+$("#ana-measure").onclick = async () => {
+  $("#ana-msg").textContent = "measuring…";
+  try { const r = await cmd("analysis_measure"); $("#ana-msg").textContent = `result ${r.result}: ${r.rows} delays`; }
+  catch (e) { $("#ana-msg").textContent = e.message; }
+};
+$("#ana-name").onchange = (e) => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), name: e.target.value });
+$("#ana-name").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+$("#ana-ver").onchange = (e) => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), version: +e.target.value });
+$("#ana-star").onclick = () => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), star: !anaOpen().star });
+$("#ana-x").onchange = (e) => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), x: e.target.value });
+for (const [id, key] of [["#ana-log", "xlog"], ["#ana-norm", "normalize"], ["#ana-err", "errors"], ["#ana-fits", "fits"]]) {
+  $(id).onchange = (e) => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), [key]: e.target.checked });
 }
-$("#pl-save").onclick = async () => {
-  const pl = curPlot();
-  if (!pl) return;
-  $("#pl-msg").textContent = "saving…";
-  try {
-    const r = await cmd("plot_save", { plot: String(pl.id), xlog: pl.xlog ?? KIN.logX });
-    $("#pl-msg").textContent = `saved: ${r.png.split("/").pop()} (+ .svg, .csv) in ${r.png.replace(/\/[^/]*$/, "")}`;
-  } catch (e) { $("#pl-msg").textContent = e.message; }
+$("#ana-note").onchange = (e) => anaOpen() && cmd("analysis_set", { result: String(anaOpen().id), note: e.target.value });
+$("#ana-rerun").onclick = () => anaOpen() && cmd("analysis_rerun", { result: String(anaOpen().id), version: anaOpen().version.v }).catch(() => {});
+$("#ana-rerun-edit").onclick = () => {
+  const r = anaOpen();
+  if (!r) return;
+  const a = (r.version.command || {}).args || {};
+  const keys = r.version.command?.name === "kinetic_svd" ? ["source", "t_min", "t_max", "radius", "experiment"] : ["fit", "t_min", "t_max", "quantities", "source", "scale"];
+  promptPopup(`Rerun ${escHtml(r.name)} with`, keys.map((k) => ({ key: k, label: k, value: Array.isArray(a[k]) ? a[k].join(",") : (a[k] ?? "") })), (v) => {
+    const args = {};
+    for (const k of keys) {
+      const was = Array.isArray(a[k]) ? a[k].join(",") : String(a[k] ?? "");
+      if (v[k] !== was) args[k] = k === "quantities" ? v[k].split(",").map((x) => x.trim()).filter(Boolean) : k === "radius" ? +v[k] : (v[k] || null);
+    }
+    return cmd("analysis_rerun", { result: String(r.id), version: r.version.v, args });
+  });
 };
-$("#pl-csv").onclick = async () => {
-  const pl = curPlot();
-  if (!pl) return;
-  const lines = ["series,label,x,y,err"];
-  for (const s of pl.series.filter((x) => x.visible)) s.x.forEach((x, i) => lines.push(`${s.id},"${s.label.replace(/"/g, '""')}",${x},${s.y[i]},${s.err ? s.err[i] : ""}`));
-  try { await navigator.clipboard.writeText(lines.join("\n")); $("#pl-msg").textContent = `copied ${lines.length - 1} rows`; }
-  catch { $("#pl-msg").textContent = "could not copy to the clipboard"; }
+$("#ana-figure").onclick = async () => {
+  const r = anaOpen();
+  if (!r) return;
+  try { const f = await cmd("analysis_figure", { result: String(r.id), version: r.version.v, xlog: r.version.plot?.options?.xlog ?? KIN.logX }); status(`figure saved: ${f.png} (+ .svg, .csv)`); }
+  catch (e) { /* shown */ }
 };
-$("#kin-plot-add").onclick = () => cmd("plot_add_trace").then((r) => status(`added ${r.label} to plot ${r.plot} (Plots tab)`)).catch(() => {});
-new ResizeObserver(() => renderPlots()).observe($("#pl-plot"));
+$("#ana-csv").onclick = async () => {
+  const r = anaOpen();
+  if (!r) return;
+  const q = (v) => typeof v === "string" && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : (v ?? "");
+  const lines = [r.version.columns.map(q).join(","), ...r.version.rows.map((row) => row.map(q).join(","))];
+  try { await navigator.clipboard.writeText(lines.join("\n")); status(`copied ${r.version.rows.length} rows of ${r.name}`); } catch { status("could not copy to the clipboard"); }
+};
+$("#ana-del").onclick = () => {
+  const r = anaOpen();
+  if (!r) return;
+  const what = r.versions > 1 ? `version ${r.version.v} of "${r.name}"` : `the result "${r.name}"`;
+  if (confirm(`Delete ${what}?`)) cmd("analysis_remove", { result: String(r.id), version: r.versions > 1 ? r.version.v : null });
+};
+$("#ana-rec-copy").onclick = async () => {
+  try { const t = await cmd("analysis_recorder", { script: true }); await navigator.clipboard.writeText(t); status("recorder copied as a script"); } catch { status("could not copy"); }
+};
+$("#kin-site-add").onclick = () => {
+  const tr = KIN.st?.trace;
+  if (!tr) { status("trace a site first"); return; }
+  if (tr.source === "run" || !tr.label.includes("#")) cmd("analysis_site_add", { x: tr.xyz[0], y: tr.xyz[1], z: tr.xyz[2], radius: tr.radius, name: tr.label });
+  else cmd("analysis_site_add", { atoms: [tr.label], radius: tr.radius });
+};
+document.querySelectorAll("#tab-ana details.decomp").forEach((det) => {
+  const key = `moorlight.ana.${det.dataset.key}`;
+  try { const v = localStorage.getItem(key); if (v) det.open = v === "open"; } catch {}
+  det.addEventListener("toggle", () => { try { localStorage.setItem(key, det.open ? "open" : "closed"); } catch {} });
+});
+new ResizeObserver(() => renderAnaOpen()).observe($("#ana-plot"));
 // Decomp tab: one expandable section per method; which ones are open is remembered per browser
 document.querySelectorAll("#tab-svd details.decomp").forEach((det) => {
   const key = `moorlight.decomp.${det.dataset.key}`;
@@ -3456,7 +3548,7 @@ async function init() {
   applyRibbon(st.ui);
   renderMolList();
   if (st.kinetic) setKinetic(st.kinetic);
-  if (st.plots) setPlots(st.plots);
+  if (st.analysis) setAnalysis(st.analysis);
   connect();
   setTimeout(pushView, 500);   // the server learns this tab's zoom, slab and rotation
   scheduleContour(true);

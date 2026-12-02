@@ -84,7 +84,7 @@ class App:
         name, args = body.get("cmd"), body.get("args") or {}
         src = body.get("source", "ui")
         try:
-            result = await asyncio.to_thread(self.s.run, name, args)
+            result = await asyncio.to_thread(self.s.run, name, args, src)
             if src != "ui":
                 self.broadcast({"type": "remote_cmd", "cmd": name, "args": args})
             return web.Response(text=dumps({"ok": True, "result": result}), content_type="application/json")
@@ -108,7 +108,7 @@ class App:
             "figure_dir": s.figure_folder(),
             "ui": s.ui_prefs(),
             "kinetic": s.kinetic_state(),
-            "plots": s.plots_state(),
+            "analysis": s.analysis_state(),
             "tour": {"title": s.tour["title"], "index": s.tour_index,
                      "stops": [{"name": st.get("name", ""), "text": st.get("text", "")} for st in s.tour["stops"]]},
             "rsr": None if s.rsr is None else {"mol": s.rsr.mol.id, "idx": s.rsr.moving_mol.tolist()},

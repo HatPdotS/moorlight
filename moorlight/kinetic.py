@@ -1285,8 +1285,9 @@ class KineticMixin:
               "atoms": ("array", "atom specs: only the density within radius Å of them (default: the whole cell)"),
               "radius": ("number", "Å around the atoms (default 2)"),
               "t_min": ("string", "only maps from this delay"), "t_max": ("string", "only maps up to this delay"),
-              "experiment": ("string", "run sources: only this experiment (e.g. scan)")})
-    def kinetic_svd(self, source="series", atoms=None, radius=2.0, t_min=None, t_max=None, experiment=None):
+              "experiment": ("string", "run sources: only this experiment (e.g. scan)"),
+              "into": ("string", "analysis result to add this as a version of (a rerun)")})
+    def kinetic_svd(self, source="series", atoms=None, radius=2.0, t_min=None, t_max=None, experiment=None, into=None):
         if source not in ("series", "run_observed", "run_residual"):
             raise ValueError("source must be series, run_observed or run_residual")
         rows = self._svd_rows(source, parse_delay(t_min), parse_delay(t_max), experiment)
@@ -1382,6 +1383,22 @@ class KineticMixin:
             "share": (S ** 2 / (S ** 2).sum()).tolist(),
             "courses": (U[:, :K] * S[:K]).T.tolist(), "maps": {}}
         self.push_kinetic()
+        # the time courses join the analysis index (a rerun adds a version)
+        args = {"source": source, "atoms": [str(a) for a in atoms] if atoms else None, "radius": radius,
+                "t_min": t_min, "t_max": t_max, "experiment": experiment}
+        tab_cols = ["delay_ps", "data_set"] + [f"C{k + 1}" for k in range(K)]
+        tab_rows = [[r["delay"], r["name"]] + [float(U[j, k] * S[k]) for k in range(K)] for j, r in enumerate(rows)]
+        tab_rows.sort(key=lambda r: (r[0] is None, r[0] or 0))
+        shown = [f"C{k + 1}" for k in range(min(K, max(2, above)))]
+        self._store("svd", f"SVD of {label}" + (f" ({experiment})" if experiment else "")
+                    + (f", {region['points']} points around {len(region['atoms'])} atoms" if region else ", whole cell"),
+                    tab_cols, tab_rows, {"delay_ps": "ps", **{c: "projection (noise units)" for c in tab_cols[2:]}},
+                    {"x": "delay_ps", "y": shown, "err": {}, "curves": {}, "delay_axis": True, "ylabel": "projection",
+                     "options": {"normalize": False, "errors": False, "fits": False, "xlog": None}},
+                    {"singular_values": S.tolist(), "noise": (noise_s * scale).tolist(), "above_noise": above,
+                     "noise_scale": scale, "text": f"{above} components above the noise; singular values "
+                     + ", ".join(f"{v:.0f}" for v in S[:6])},
+                    args, {"name": "kinetic_svd", "args": args}, into=into)
         self.say(f"kinetic SVD of {len(rows)} maps ({label}{', ' + str(region['points']) + ' points around ' + ', '.join(region['atoms']) if region else ', whole cell'}): "
                  f"{above} components above the noise; singular values {', '.join(f'{v:.0f}' for v in S[:5])} "
                  f"(noise from the sigmas {', '.join(f'{v:.0f}' for v in noise_s[:5])}, scaled by {scale:.2f} to the "

@@ -257,6 +257,19 @@ details.decomp > summary { cursor: pointer; font-weight: 600; padding: 4px 0; co
 details.decomp > summary .hint { font-weight: normal; margin-left: 4px; }
 details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .kin-row.kin-current { background: #2a2410; box-shadow: inset 3px 0 0 var(--accent); }
-#pl-plot svg { display: block; margin: 4px 0 0; }
-#pl-legend { line-height: 1.6; margin-bottom: 4px; }
+#ana-plot svg { display: block; margin: 4px 0 0; }
+#ana-legend { line-height: 1.6; margin-bottom: 4px; }
+.ana-res { cursor: pointer; }
+.ana-res .name { flex: 1; }
+.ana-res.ana-cur { background: #2a2410; box-shadow: inset 3px 0 0 var(--accent); }
+.ana-starmark { color: var(--accent); width: 1em; }
+.ana-cols { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; }
+.ana-table { max-height: 260px; overflow: auto; }
+.ana-table table { border-collapse: collapse; font: 11px/1.3 ui-monospace, Menlo, monospace; }
+.ana-table th, .ana-table td { padding: 1px 6px; border-bottom: 1px solid #262930; text-align: right; white-space: nowrap; }
+.ana-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); }
+.ana-rec { max-height: 200px; overflow: auto; font-size: 11px; }
+.ana-rec-row { padding: 1px 0; border-bottom: 1px solid #262930; overflow-wrap: anywhere; }
+#ana-note { width: 100%; margin: 4px 0; }
+#tab-ana details.decomp > summary { font-weight: 600; }
 #tabs button.pulse { box-shadow: inset 0 -2px 0 var(--accent); }

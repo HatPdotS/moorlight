@@ -48,10 +48,13 @@ SYSTEM += ("\nSelections: select_atoms sets the atoms the user has selected (lab
            "does (replace, add or remove; whole residues; within N Å). Tools that act on 'the labelled atoms' (the "
            "Kinetic tab's decomposition around them, H-bonds, Show only near) then use them; clear_annotations clears "
            "labels and the selection.\n")
-SYSTEM += ("Plots: to show numbers to the user, send them to the Plots tab: plot_traces traces several sites over the "
-           "delay series into one plot (with fits), kinetic_trace's result goes there with plot_add_trace, and any "
-           "x/y data with plot_new / plot_add (errors and a curve optional). The user sees, adjusts and saves them "
-           "(plot_save writes PNG, SVG and CSV). Prefer a plot over a long table of numbers.\n")
+SYSTEM += ("Analysis (the Analysis tab, after Fiji's ROI Manager / Measure / Results / Macro Recorder): define sites "
+           "with analysis_site_add (atoms, each=true for one site per atom, or a point; radius), measure them over the "
+           "delay series or the kinetic run with analysis_measure (quantities mean/integral/min/max/pos/neg, optional "
+           "fit), and the results table appears in the user's index with a plot. Numbers you compute yourself go in "
+           "with analysis_put. Read results back with analysis_list / analysis_get instead of recomputing; "
+           "analysis_rerun makes a new version with changed arguments (old versions stay). analysis_figure saves PNG, "
+           "SVG and CSV. Prefer a result in the index over a long table of numbers in the chat.\n")
 SYSTEM += _tour_guidance()
 
 
