@@ -319,7 +319,8 @@ class MixtureMixin:
             if name in names:
                 raise ValueError(f"there is a mixed model called {name!r} already")
         else:
-            base = src["name"]
+            import re
+            base = re.sub(r" \(\d+\)$", "", src["name"])     # a copy of "x (2)" is "x (3)", not "x (2) (2)"
             k = 2
             name = f"{base} ({k})"
             while name in names:
@@ -329,7 +330,13 @@ class MixtureMixin:
         self._mix_next += 1
         mx = {"id": mid, "name": name, "dark": src["dark"], "lights": [dict(c) for c in src["lights"]],
               "frozen_dark": src.get("frozen_dark", True), "fcalc_map": None, "note": src.get("note", "")}
-        self.mixtures[mid] = mx           # the dark is drawn as lines already; its style comes back with the last one
+        order = {}                        # listed right after its source (the dark is drawn as lines already)
+        for k, v in self.mixtures.items():
+            order[k] = v
+            if v is src:
+                order[mid] = mx
+        self.mixtures.clear()
+        self.mixtures.update(order)
         prev = self.mix_current
         self.mix_current = mid
         self.say(f"mixed model {mid} ({name}): a duplicate of {src['name']}, sharing its models")

@@ -1961,7 +1961,7 @@ function mixItem(mx, owner, open = false, foldable = false) {
   const comps = [mx.dark, ...(mx.lights || []).map((c) => c.mol)].map((id) => S.mols.get(id));
   const div = document.createElement("div");
   div.className = "item";
-  div.innerHTML = (foldable ? `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Fold" : "Unfold"} its models">${open ? "▾" : "▸"}</button>` : "") +
+  div.innerHTML = (foldable ? `<button type="button" class="kin-exp fold-btn" aria-expanded="${open}" title="${open ? "Fold" : "Unfold"} its models">${open ? "▾" : "▸"}</button>` : "") +
     `<input type="checkbox" ${comps.every((m) => m?.group.visible) ? "checked" : ""}>` +
     `<span class="swatch mix-swatch">M</span><span class="name"></span>` +
     (open ? `<span class="mix-parts"></span>` : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
@@ -2053,8 +2053,10 @@ function renderKinMixModels() {
   const box = $("#kin-mix-models");
   if (!box) return;
   box.innerHTML = "";
-  const mx = curMix();            // the current mixed model
-  if (mx) { box.appendChild(mixItem(mx, "kin", true)); return; }
+  // every mixed model, as in Models: foldable, its dark and lights under it, the current one highlighted (a
+  // duplicate appears right after its source)
+  const all = S.mixtures || [];
+  if (all.length) { for (const mx of all) box.appendChild(mixItem(mx, "kin", !MIXFOLD.has(mx.id), true)); return; }
   box.innerHTML = `<div class="hint">No mixed model: New mixed model (the dark state, else the phase model, and a copy of it as the light), or L on a model's row</div>`;
 }
 // One model's row (visibility, carbon colour, size, hydrogens, style, edit, close), as in the Models list; label
@@ -3020,7 +3022,7 @@ function renderKinDatasets() {
     const gf = KIN.gfold.has(g.id);
     const head = document.createElement("div");
     head.className = "item kin-ghead" + (g.current ? " kin-gcur" : "");
-    head.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${!gf}" title="${gf ? "Unfold" : "Fold"} this group">${gf ? "▸" : "▾"}</button>` +
+    head.innerHTML = `<button type="button" class="kin-exp fold-btn" aria-expanded="${!gf}" title="${gf ? "Unfold" : "Fold"} this group">${gf ? "▸" : "▾"}</button>` +
       `<input type="checkbox" title="show / hide all its difference maps">` +
       `<span class="name kin-gname"></span><span class="hint kin-gsum"></span>` +
       `<button type="button" title="Remove this group, its data sets and their difference maps">×</button>`;
@@ -3064,7 +3066,7 @@ function renderKinDatasets() {
     const row = document.createElement("div");
     const cur = st.index != null && st.series[st.index]?.map === d.map && d.map != null;
     row.className = "item kin-row" + (d.reference ? " kin-ref" : "") + (d.use ? "" : " kin-unused") + (cur ? " kin-current" : "");
-    row.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Hide" : "Show"} this map's controls and the data set's details">${open ? "▾" : "▸"}</button>` +
+    row.innerHTML = `<button type="button" class="kin-exp fold-btn" aria-expanded="${open}" title="${open ? "Hide" : "Show"} this map's controls and the data set's details">${open ? "▾" : "▸"}</button>` +
       `<input type="checkbox" ${m?.info.visible ? "checked" : ""} ${m ? "" : "disabled"} title="${m ? "show its difference map" : d.reference ? "the reference has no difference map" : "no difference map yet: Compute difference maps"}">` +
       `<input type="radio" name="kin-ref-${g.id}" title="reference (dark) of ${escHtml(g.name)}: its difference maps are against it" ${d.reference ? "checked" : ""}>` +
       `<span class="name"></span><span class="kin-dl"></span>`;

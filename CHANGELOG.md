@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic tab: the Mixed model section lists every mixed model (as Models does, foldable, the current one
+  highlighted); a duplicate is listed right after its source and numbered on from it ("x (3)", not "x (2) (2)").
+- Fold arrows (▸ / ▾) are larger, with a 22 px target and a hover highlight, and defined once (`.fold-btn` and
+  `--fold-size` / `--fold-box` in style.css) for every fold button and foldable section.
 - Mixed models are shown by their name (no "M1:"); Refine's group, data set and mixed model pickers list the real
   items with the current one selected (no "the current …" / "at the pointer" entries).
 - Kinetic tab: the Mixed model section shows the current mixed model (no group picker); a group's mixed model is

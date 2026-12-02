@@ -57,7 +57,6 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .item .mix-freeze.on { color: #7fd0ff; }
 .item .mix-remove { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 12px; }
 .item .mix-remove:disabled { opacity: .3; }
-.mixitem > .item .kin-exp { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
 .mix-comps .item { border-bottom: none; }
 .item .mix-parts { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .item .mix-parts .mix-d { color: #9aa7ff; }
@@ -245,7 +244,6 @@ body.preview #labels { display: none; }
 .kin-row .kin-dl { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 58px; text-align: right; }
 .kin-row.kin-ref .name { color: var(--accent); }
 .kin-row.kin-unused .name { color: var(--muted); }
-.kin-row .kin-exp, h3 .fold { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
 .kin-detail { margin: 0 0 4px 18px; padding-left: 6px; border-left: 2px solid var(--border); }
 .kin-detail .kin-name { flex: 1; min-width: 60px; }
 .kin-detail .kin-delay { width: 74px; text-align: right; }
@@ -307,3 +305,16 @@ details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-
 #tab-kinetic details.kin-block > summary .hint { font-size: 11px; }
 .item .inline-rename { flex: 1; min-width: 80px; font: inherit; padding: 0 3px; }
 .item .mix-dup { padding: 0 5px; }
+/* fold arrows (▸ / ▾): defined once. Every fold button has class fold-btn; every foldable section (details.decomp)
+   draws the same arrow before its summary. Change the size here. */
+:root { --fold-size: 19px; --fold-box: 22px; --fold-color: #b8bcc6; --fold-hover: #2a2e36; }
+.fold-btn { font-size: var(--fold-size); width: var(--fold-box); height: var(--fold-box); line-height: calc(var(--fold-box) - 2px);
+  padding: 0; flex: none; text-align: center; border: none; border-radius: 4px; background: none; color: var(--fold-color);
+  cursor: pointer; }
+.fold-btn:hover { color: var(--text); background: var(--fold-hover); }
+details.decomp > summary { list-style: none; display: flex; align-items: baseline; gap: 2px; }
+details.decomp > summary::-webkit-details-marker { display: none; }
+details.decomp > summary::before { content: "▸"; flex: none; width: var(--fold-box); text-align: center;
+  font-size: var(--fold-size); color: var(--fold-color); }
+details.decomp[open] > summary::before { content: "▾"; }
+details.decomp > summary:hover::before { color: var(--text); }
