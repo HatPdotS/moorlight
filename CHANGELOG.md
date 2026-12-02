@@ -6,8 +6,7 @@
 - **select_atoms** command (and so a tool of the built-in Claude chat): select atoms as by clicking them, by atom or
   whole residue, replace / add / remove, optionally everything within N Å; the viewer labels them and tools that use the
   labelled atoms take them. clear_annotations now clears the selection with the labels.
-- **Clear labels** (Build > Labels, in the default quick access; also in the Display tab's selection row and the
-  Decomp region row; key L): removes the atom
+- **Clear labels** (Build > Labels, in the default quick access; key L): removes the atom
   labels, the labelled-atom selection (which Decomp's region uses) and distance lines; Decomp shows how many atoms are
   labelled.
 - **Kinetic morph:** steps, Play and the slider blend from one delay to the next (density and level interpolated,
