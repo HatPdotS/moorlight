@@ -23,6 +23,7 @@ from .remote import Remotes, RemoteError, spec as remote_spec
 
 from .commands import COMMANDS, command  # noqa: E402,F401  (COMMANDS is imported from here by the server)
 from .kinetic import KineticMixin  # noqa: E402
+from .plots import PlotsMixin  # noqa: E402
 
 
 RES = {"chain": ("string", "chain id"), "resseq": ("integer", "residue number")}
@@ -111,7 +112,7 @@ def _looks_like_difference_map(path, ccp4):
     return abs(float(a.mean())) < 0.1 * sd and a.min() < -0.5 * a.max() and a.max() > 3.5 * sd and a.min() < -3.5 * sd
 
 
-class Session(KineticMixin):
+class Session(KineticMixin, PlotsMixin):
     def __init__(self, workdir=None, sample_rate=3.0, remotes=None):
         self.workdir = workdir or os.getcwd()
         self.sample_rate = sample_rate
@@ -157,6 +158,7 @@ class Session(KineticMixin):
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
         self._kinetic_init()
+        self._plots_init()
 
     # ------------------------------------------------------------ plumbing
     def say(self, text):

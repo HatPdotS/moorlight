@@ -48,6 +48,10 @@ SYSTEM += ("\nSelections: select_atoms sets the atoms the user has selected (lab
            "does (replace, add or remove; whole residues; within N Å). Tools that act on 'the labelled atoms' (the "
            "Kinetic tab's decomposition around them, H-bonds, Show only near) then use them; clear_annotations clears "
            "labels and the selection.\n")
+SYSTEM += ("Plots: to show numbers to the user, send them to the Plots tab: plot_traces traces several sites over the "
+           "delay series into one plot (with fits), kinetic_trace's result goes there with plot_add_trace, and any "
+           "x/y data with plot_new / plot_add (errors and a curve optional). The user sees, adjusts and saves them "
+           "(plot_save writes PNG, SVG and CSV). Prefer a plot over a long table of numbers.\n")
 SYSTEM += _tour_guidance()
 
 

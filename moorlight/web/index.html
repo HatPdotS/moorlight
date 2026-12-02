@@ -134,6 +134,7 @@
         <button data-tab="analysis">Peaks</button>
         <button data-tab="kinetic">Kinetic</button>
         <button data-tab="svd" title="Decomposition of a set of difference maps (SVD, …)">Decomp</button>
+        <button data-tab="plots" title="Plots of traces and other data (from you, the Claude chat or scripts)">Plots</button>
         <button data-tab="chat">Claude</button>
       </div>
       <div id="tab-display" class="tab">
@@ -237,7 +238,7 @@
           <label title="sphere radius">r <input id="kin-radius" type="number" step="0.1" min="0.1" style="width:48px"> Å</label>
           <select id="kin-fit" title="fit to the trace">
             <option value="none">no fit</option><option value="step">step (rise)</option><option value="decay">decay + plateau</option><option value="rise_decay">rise + decay</option></select></div>
-        <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
+        <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-plot-add" title="Add this trace to the current plot (Plots tab)">Add to plot</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
         <div id="kin-plot"></div>
         <div id="kin-fitres" class="hint"></div>
       </div>
@@ -264,6 +265,23 @@
           <h3 class="svd-out hidden">Components</h3>
           <div id="svd-comps"></div>
         </details>
+      </div>
+      <div id="tab-plots" class="tab hidden">
+        <div class="row"><select id="pl-select" style="flex:1" aria-label="Plot"></select>
+          <button id="pl-delete" title="Delete this plot">Delete</button></div>
+        <div id="pl-empty" class="hint">No plots yet. Trace a site in the Kinetic tab and press Add to plot, or ask the Claude chat
+          to plot traces (it can send several at once).</div>
+        <div id="pl-body" class="hidden">
+          <div class="row"><input id="pl-title" style="flex:1" spellcheck="false" aria-label="Plot title" title="title (Enter)"></div>
+          <div id="pl-plot"></div>
+          <div id="pl-legend" class="hint"></div>
+          <div class="row"><label><input type="checkbox" id="pl-log"> log x</label><label title="each series divided by its largest |value| (of its fit curve if it has one)"><input type="checkbox" id="pl-norm"> normalise</label>
+            <label><input type="checkbox" id="pl-err"> error bars</label><label><input type="checkbox" id="pl-fits"> fits</label></div>
+          <h3>Series</h3>
+          <div id="pl-series"></div>
+          <div class="row"><button id="pl-save" title="PNG (300 dpi) and SVG with matplotlib, and CSV, in the figure folder">Save figure</button>
+            <button id="pl-csv" title="Copy the shown series as CSV">Copy CSV</button><span id="pl-msg" class="hint" style="flex:1"></span></div>
+        </div>
       </div>
       <div id="tab-chat" class="tab hidden">
         <div id="chat-log"></div>

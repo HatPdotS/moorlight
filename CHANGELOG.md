@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unreleased)
 
+- **Plots tab:** plots of traces and any x/y data from the user, the Claude chat (it is told to prefer a plot to a
+  table) or scripts: `plot_traces` (several sites in one go, with fits), `plot_add_trace`, `plot_new`, `plot_add`,
+  `plot_set`, `plot_remove`, `plot_list`, `plot_save` (PNG + SVG with matplotlib, CSV). *Add to plot* under the
+  Kinetic tab's trace. Decomposition modes open at 3 × map rms and keep their own level.
 - Opening a kinetic run while a model is shown keeps the run's models hidden and the active model as it is.
 - **select_atoms** command (and so a tool of the built-in Claude chat): select atoms as by clicking them, by atom or
   whole residue, replace / add / remove, optionally everything within N Å; the viewer labels them and tools that use the

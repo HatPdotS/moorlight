@@ -108,6 +108,7 @@ class App:
             "figure_dir": s.figure_folder(),
             "ui": s.ui_prefs(),
             "kinetic": s.kinetic_state(),
+            "plots": s.plots_state(),
             "tour": {"title": s.tour["title"], "index": s.tour_index,
                      "stops": [{"name": st.get("name", ""), "text": st.get("text", "")} for st in s.tour["stops"]]},
             "rsr": None if s.rsr is None else {"mol": s.rsr.mol.id, "idx": s.rsr.moving_mol.tolist()},

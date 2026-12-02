@@ -172,6 +172,7 @@ function onServer(m) {
     case "select": applySelect(m); break;
     case "tour": renderTour(m); break;
     case "kinetic": setKinetic(m.state); break;
+    case "plots": setPlots(m.state); break;
     case "log": addLog(m.text); break;
     case "status": status(m.text); if (!$("#open-dlg").classList.contains("hidden")) openMsg(m.text); break;
     case "rsr_start": startRSR(m); renderUndo(); break;
@@ -2775,6 +2776,7 @@ function showSideTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   if (name === "kinetic") { renderKinPlot(); renderRun(); }
   if (name === "svd") renderSvd();
+  if (name === "plots") { $("#tabs [data-tab=plots]").classList.remove("pulse"); renderPlots(); }
 }
 function setKinetic(st) {
   const prev = KIN.st && KIN.st.index != null ? KIN.st.series[KIN.st.index]?.map : null;
@@ -3251,6 +3253,103 @@ $("#svd-run").onclick = async () => {
   try { await cmd("kinetic_svd", args); $("#svd-msg").textContent = ""; } catch (e) { $("#svd-msg").textContent = e.message; }
 };
 $("#btn-kin-svd").onclick = () => showSideTab("svd");
+
+// ------------------------------------------------------------------- plots
+// The Plots tab: plots of x/y series sent by the user (Add to plot), the Claude chat or scripts (plot_* commands).
+const PL = { st: null, shown: null, logX: null };
+function setPlots(st) {
+  const before = PL.st?.plots.length ?? 0;
+  PL.st = st;
+  if (st.current != null && (PL.shown == null || st.plots.length > before || !st.plots.some((p) => p.id === PL.shown))) PL.shown = st.current;
+  if (st.plots.length > before && before >= 0 && PL.st) $("#tabs [data-tab=plots]").classList.add("pulse");
+  renderPlots();
+}
+const curPlot = () => PL.st?.plots.find((p) => p.id === PL.shown) || null;
+const plNorm = (s) => {
+  const src = s.curve ? s.curve.y : s.y;
+  const m = Math.max(0, ...src.filter((v) => Number.isFinite(v)).map(Math.abs));
+  return m > 0 ? m : 1;
+};
+function renderPlots() {
+  const st = PL.st;
+  const sel = $("#pl-select");
+  sel.innerHTML = (st?.plots || []).map((p) => `<option value="${p.id}">${p.id}: ${escHtml(p.title)} (${p.series.length})</option>`).join("");
+  const pl = curPlot();
+  $("#pl-empty").classList.toggle("hidden", !!pl);
+  $("#pl-body").classList.toggle("hidden", !pl);
+  $("#pl-delete").disabled = !pl;
+  if (!pl) return;
+  sel.value = String(pl.id);
+  if (document.activeElement !== $("#pl-title")) $("#pl-title").value = pl.title;
+  const logX = pl.xlog ?? KIN.logX;
+  $("#pl-log").checked = !!logX;
+  $("#pl-norm").checked = !!pl.options.normalize;
+  $("#pl-err").checked = !!pl.options.errors;
+  $("#pl-fits").checked = !!pl.options.fits;
+  // series list
+  const box = $("#pl-series");
+  box.innerHTML = "";
+  for (const s of pl.series) {
+    const row = document.createElement("div");
+    row.className = "item";
+    row.innerHTML = `<input type="checkbox" ${s.visible ? "checked" : ""} title="show"><span class="swatch" style="background:${s.color}"></span>` +
+      `<input class="pl-label" spellcheck="false" style="flex:1"><span class="hint">${s.x.length} pts</span><button title="Remove this series">×</button>`;
+    const [cb, lab] = row.querySelectorAll("input");
+    lab.value = s.label;
+    cb.onchange = () => cmd("plot_set", { plot: String(pl.id), series: s.id, visible: cb.checked });
+    lab.onchange = () => cmd("plot_set", { plot: String(pl.id), series: s.id, label: lab.value });
+    lab.addEventListener("keydown", (e) => { if (e.key === "Enter") lab.blur(); });
+    row.querySelector("button").onclick = () => cmd("plot_remove", { plot: String(pl.id), series: s.id });
+    if (s.meta?.fit) {
+      const f = s.meta.fit, ps = Object.entries(f.params || {}).filter(([, v]) => !v.fixed).map(([k, v]) =>
+        `${PARAM_NAMES[k] || k} ${["t0", "width", "tau"].includes(k) ? fmtDelay(v.value) : v.value.toFixed(2)}`);
+      row.title = `${f.formula}: ${ps.join(", ")}; χ²/dof ${f.chi2_per_dof?.toFixed(2)}`;
+    }
+    box.appendChild(row);
+  }
+  if ($("#tab-plots").classList.contains("hidden")) return;
+  // the plot
+  const layers = [];
+  for (const s of pl.series.filter((x) => x.visible)) {
+    const f = pl.options.normalize ? plNorm(s) : 1;
+    const pts = s.x.map((x, i) => ({ x, y: s.y[i] / f, e: pl.options.errors && s.err ? s.err[i] / f : 0,
+      title: `${s.label} · ${pl.delay_axis ? fmtDelay(x) : x}: ${(s.y[i] / f).toFixed(3)}${s.err ? ` ± ${(s.err[i] / f).toFixed(3)}` : ""}` }))
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if (s.kind === "line") layers.push({ kind: "line", color: s.color, data: pts });
+    else layers.push({ kind: "points", color: s.color, r: 2.6, data: pts });
+    if (s.curve && pl.options.fits) layers.push({ kind: "line", color: s.color, width: 1.3, data: s.curve.x.map((x, i) => ({ x, y: s.curve.y[i] / f })) });
+  }
+  svgPlot($("#pl-plot"), { label: pl.title, xlog: logX, xfmt: pl.delay_axis ? fmtDelay : (v) => String(+v.toPrecision(4)),
+    xlabel: pl.xlabel || (pl.delay_axis ? "delay" : "x"), ylabel: (pl.options.normalize ? "normalised " : "") + (pl.ylabel || ""),
+    height: 260, yInclude: [0], layers });
+  $("#pl-legend").innerHTML = pl.series.filter((x) => x.visible).map((s) => `<span style="color:${s.color}">● ${escHtml(s.label)}</span>`).join("  ");
+}
+$("#pl-select").onchange = (e) => { PL.shown = +e.target.value; cmd("plot_set", { plot: e.target.value, current: true }).catch(() => {}); renderPlots(); };
+$("#pl-delete").onclick = () => { const pl = curPlot(); if (pl && confirm(`Delete the plot "${pl.title}"?`)) cmd("plot_remove", { plot: String(pl.id) }); };
+$("#pl-title").onchange = (e) => { const pl = curPlot(); if (pl) cmd("plot_set", { plot: String(pl.id), title: e.target.value }); };
+$("#pl-title").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+for (const [id, key] of [["#pl-norm", "normalize"], ["#pl-err", "errors"], ["#pl-fits", "fits"], ["#pl-log", "xlog"]]) {
+  $(id).onchange = (e) => { const pl = curPlot(); if (pl) cmd("plot_set", { plot: String(pl.id), [key]: e.target.checked }); };
+}
+$("#pl-save").onclick = async () => {
+  const pl = curPlot();
+  if (!pl) return;
+  $("#pl-msg").textContent = "saving…";
+  try {
+    const r = await cmd("plot_save", { plot: String(pl.id), xlog: pl.xlog ?? KIN.logX });
+    $("#pl-msg").textContent = `saved: ${r.png.split("/").pop()} (+ .svg, .csv) in ${r.png.replace(/\/[^/]*$/, "")}`;
+  } catch (e) { $("#pl-msg").textContent = e.message; }
+};
+$("#pl-csv").onclick = async () => {
+  const pl = curPlot();
+  if (!pl) return;
+  const lines = ["series,label,x,y,err"];
+  for (const s of pl.series.filter((x) => x.visible)) s.x.forEach((x, i) => lines.push(`${s.id},"${s.label.replace(/"/g, '""')}",${x},${s.y[i]},${s.err ? s.err[i] : ""}`));
+  try { await navigator.clipboard.writeText(lines.join("\n")); $("#pl-msg").textContent = `copied ${lines.length - 1} rows`; }
+  catch { $("#pl-msg").textContent = "could not copy to the clipboard"; }
+};
+$("#kin-plot-add").onclick = () => cmd("plot_add_trace").then((r) => status(`added ${r.label} to plot ${r.plot} (Plots tab)`)).catch(() => {});
+new ResizeObserver(() => renderPlots()).observe($("#pl-plot"));
 // Decomp tab: one expandable section per method; which ones are open is remembered per browser
 document.querySelectorAll("#tab-svd details.decomp").forEach((det) => {
   const key = `moorlight.decomp.${det.dataset.key}`;
@@ -3357,6 +3456,7 @@ async function init() {
   applyRibbon(st.ui);
   renderMolList();
   if (st.kinetic) setKinetic(st.kinetic);
+  if (st.plots) setPlots(st.plots);
   connect();
   setTimeout(pushView, 500);   // the server learns this tab's zoom, slab and rotation
   scheduleContour(true);

@@ -257,3 +257,6 @@ details.decomp > summary { cursor: pointer; font-weight: 600; padding: 4px 0; co
 details.decomp > summary .hint { font-weight: normal; margin-left: 4px; }
 details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .kin-row.kin-current { background: #2a2410; box-shadow: inset 3px 0 0 var(--accent); }
+#pl-plot svg { display: block; margin: 4px 0 0; }
+#pl-legend { line-height: 1.6; margin-bottom: 4px; }
+#tabs button.pulse { box-shadow: inset 0 -2px 0 var(--accent); }

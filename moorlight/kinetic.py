@@ -629,7 +629,7 @@ class KineticMixin:
         if level is not None:
             k["level"] = max(1e-3, float(level))
             self._apply_level()
-            for x in self._kin_maps(svd=True):
+            for x in self._kin_maps():
                 self._set_level(x)
             self.push_maps()
         self.push_kinetic()
@@ -855,7 +855,7 @@ class KineticMixin:
             x.level_sigma = self.kin["level"] * u / x.rms
 
     def _apply_level(self):
-        for x in self._kin_maps(svd=True):
+        for x in self._kin_maps():           # series and run maps; decomposition modes keep their own level
             self._set_level(x)
 
     def _show_index(self, series, i):
@@ -1390,7 +1390,7 @@ class KineticMixin:
 
     @command("Kinetic: the map of one SVD component (1 = the strongest): the maps combined with that component's "
              "weights over the whole cell, in noise units; its noise from the maps' sigmas (shared dark included), so "
-             "it is contoured in noise SD like the series. Shown like any other map (other maps stay as they are).",
+             "it opens at 3 x its map rms and keeps its own level. Shown like any other map (other maps stay as they are).",
              {"component": ("integer", "1-based")})
     def kinetic_svd_map(self, component=1):
         sv = self._svd
@@ -1428,7 +1428,7 @@ class KineticMixin:
         x.kin_svd = k + 1
         with self.lock:
             x.visible = True
-            self._set_level(x)
+            x.level_sigma = 3.0                # modes open at 3 x their map rms, and keep their own level
             for old in [o for o in self.maps.values() if getattr(o, "kin_svd", None) == k + 1]:
                 x.radius, x.level_sigma = old.radius, old.level_sigma
                 self.maps.pop(old.id)
