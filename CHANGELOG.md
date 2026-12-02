@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Models: mixed models are parents of their dark and light (indented under them, foldable); their models are not
+  listed again at the top. A mixed model's name makes it current (no ● button).
 - **map_combine**: a map that is a weighted sum of maps (e.g. 45 ps − 3.5 ps), on their Fourier coefficients when
   they have them, with a noise SD from the inputs' sigmas (a shared reference counted once); series level.
 - Fix: opening a session with groups reported "kinetic: NameError" (the difference maps were computed all the same).

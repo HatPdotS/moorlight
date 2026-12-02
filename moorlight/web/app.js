@@ -1936,44 +1936,51 @@ function renderMolList() {
   renderUndo();
   const box = $("#mol-list");
   box.innerHTML = "";
-  for (const [id, mol] of S.mols) box.appendChild(molItem(id, mol));
-  for (const mx of S.mixtures || []) box.appendChild(mixItem(mx, "list"));
+  // the models; each mixed model as a parent with its dark and light under it (a model that is part of a mixed model
+  // is listed there, not again at the top; one shared by two mixed models is under both)
+  const inMix = new Set((S.mixtures || []).flatMap((x) => [x.dark, x.light]));
+  for (const [id, mol] of S.mols) if (!inMix.has(id)) box.appendChild(molItem(id, mol));
+  for (const mx of S.mixtures || []) box.appendChild(mixItem(mx, "list", !MIXFOLD.has(mx.id), true));
   renderKinMixModels();          // the same rows in the Kinetic tab: one redraw keeps every tick in step
 }
 // Mixed models (server: mixture.py): session objects as models and maps are, a dark and a light model with a light
-// fraction α; one is current (●): D / L on model rows and the Kinetic tab use it. Its row: ●, a tick that shows or
-// hides both its models, its components (in Models only listed: they are model rows there already; the Kinetic tab
-// shows them as model rows under it), α, PDB (write it as one model with altlocs), close.
+// fraction α; one is current (click its name): D / L on model rows and the Kinetic tab use it. Its row: ▾ (folds
+// its components away), a tick that shows or hides both its models, its name, α, PDB (write it as one model with
+// altlocs), close; under it its dark and light as model rows (folded: listed by number on the row).
+const MIXFOLD = new Set();
 const curMix = () => (S.mixtures || []).find((x) => x.current) ?? null;
 function setMixtures(m) {
   S.mixtures = m.mixtures || [];
   renderMolList();
   if (KIN.st) renderMixture();
 }
-function mixItem(mx, owner, open = false) {
+function mixItem(mx, owner, open = false, foldable = false) {
   const wrap = document.createElement("div");
-  wrap.className = "mixitem";
+  wrap.className = "mixitem" + (mx.current ? " mix-current" : "");
   const dark = S.mols.get(mx.dark), light = S.mols.get(mx.light);
   const div = document.createElement("div");
   div.className = "item";
-  div.innerHTML = `<input type="radio" name="mix-current-${owner}" ${mx.current ? "checked" : ""}>` +
+  div.innerHTML = (foldable ? `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Fold" : "Unfold"} its models">${open ? "▾" : "▸"}</button>` : "") +
     `<input type="checkbox" ${dark?.group.visible && light?.group.visible ? "checked" : ""}>` +
     `<span class="swatch mix-swatch">M</span><span class="name"></span>` +
     (open ? "" : `<span class="mix-parts"><span class="mix-d"></span> · <span class="mix-l"></span></span>`) +
     `<label class="mix-alpha">α <input type="number" step="0.5" min="0.1" max="100"> %</label>` +
     `<button type="button" title="Write it as one model with alternative conformers (where the light differs: the dark's at occupancy × (1 − α), the light's at × α) and open it">PDB</button>` +
     `<button type="button" title="Close the mixed model (its models stay)">×</button>`;
-  const [radio, cb, a] = div.querySelectorAll("input");
-  radio.title = "the current mixed model: D / L on model rows and the Kinetic tab use it";
+  const [cb, a] = div.querySelectorAll("input");
   cb.title = "show / hide its dark and light";
   const nm = div.querySelector(".name");
   nm.textContent = `M${mx.id}: ${mx.name}`;
-  nm.title = `dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
+  nm.title = (mx.current ? "the current mixed model: D / L on model rows and the Kinetic tab use it"
+    : "click: make it the current mixed model (D / L on model rows, the Kinetic tab)") +
+    ` · dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
   a.value = +(100 * mx.alpha).toFixed(3);
   a.setAttribute("aria-label", `Light fraction of ${mx.name} (%)`);
   a.title = "light fraction α: F_mix = F_dark + α·(F_light − F_dark)";
   const M = String(mx.id);
-  radio.onchange = () => cmd("mixture_set", { mixture: M, current: true }).catch(() => {});
+  nm.onclick = () => { if (!mx.current) cmd("mixture_set", { mixture: M, current: true }).catch(() => {}); };
+  const fb = foldable ? div.querySelector(".kin-exp") : null;
+  if (fb) fb.onclick = () => { if (MIXFOLD.has(mx.id)) MIXFOLD.delete(mx.id); else MIXFOLD.add(mx.id); renderMolList(); };
   cb.onchange = () => {
     for (const m of [dark, light]) if (m) m.group.visible = cb.checked;
     redraw();

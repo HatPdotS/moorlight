@@ -50,7 +50,10 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .item .role-label { width: 34px; flex: none; color: var(--muted); font-size: 11px; }
 .mixitem { border-bottom: 1px solid #262930; }
 .mixitem > .item { border-bottom: none; }
-.mix-comps { padding-left: 18px; }
+.mix-comps { margin: 0 0 3px 9px; padding-left: 8px; border-left: 2px solid #3a3f4a; }
+.mixitem > .item .name { cursor: pointer; font-weight: 600; }
+.mixitem.mix-current > .item .name { color: var(--accent); }
+.mixitem > .item .kin-exp { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
 .mix-comps .item { border-bottom: none; }
 .item .mix-parts { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .item .mix-parts .mix-d { color: #9aa7ff; }

@@ -200,9 +200,11 @@ traces of a site against delay, and a view of a kinetic refinement run.
   the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
   error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
 - **Mixed models**: session objects, as models and maps are: a dark and a light model with one light fraction α
-  (default: the kinetic run's activation, else 10 %). They are listed in **Models** after the models (● current, a
-  tick showing or hiding both its models, its components "dark 2 · light 6", α, **PDB**, ×); any number can exist and
-  they can share models; one is current. **New mixed model** (Models, or the Kinetic tab) makes one from the dark
+  (default: the kinetic run's activation, else 10 %). **Models** lists them as parents of their models: the mixed
+  model's row (▾ folds it, a tick showing or hiding both its models, its name, α, **PDB**, ×) with its dark and light as
+  model rows under it; a model in a mixed model is listed there rather than again at the top (one shared by two is
+  under both; folded, the row names them: "dark 2 · light 6"). Any number can exist; one is current (click its
+  name). **New mixed model** (Models, or the Kinetic tab) makes one from the dark
   state (else the phase model) and a copy of it as the light, to refine into the light state; difference refinement of
   the light then takes the dark as reference (Δ on any map, see the difference target), and the dark is drawn as lines
   under it (its own style comes back when no mixed model has it as dark). **D** and **L** on any model's row set the
