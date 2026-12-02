@@ -43,9 +43,7 @@ const world = new THREE.Group();   // translation (-centre)
 rot.add(world); scene.add(rot);
 const overlay = new THREE.Group(); world.add(overlay);
 // morph frames of the Kinetic tab's delay series (see morphFrame); declared here, before anything draws maps
-const MORPH = { obj: new THREE.Group(), on: false, shown: false, busy: false, want: null, stepping: false };
-world.add(MORPH.obj);
-MORPH.obj.visible = false;
+const MORPH = { on: false, shown: false, busy: false, want: null, stepping: false };
 scene.add(new THREE.AmbientLight(0xffffff, 1.1));
 const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
 keyLight.position.set(0.4, 0.6, 1);  // fixed relative to the viewer (the model rotates, not the camera)
@@ -647,6 +645,7 @@ function setMaps(list, refinementMap) {
     const near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b), 1e-12);
     const touched = performance.now() - (m.levelTouched || 0) < 1000;
     const changed = !m.info || (!touched && !near(m.info.level_sigma, info.level_sigma)) || m.info.radius !== info.radius || m.info.color !== info.color;
+    const newValues = m.info && m.info.version !== info.version;
     // an echo of our own level, or a level the user is still changing here: keep it (no jump back, no redraw)
     if (m.info && (near(m.info.level_sigma, info.level_sigma) || performance.now() - (m.levelTouched || 0) < 1000)) {
       info.level_sigma = m.info.level_sigma;
@@ -656,7 +655,7 @@ function setMaps(list, refinementMap) {
       m.lastCenter = null;
       for (const ch of [...m.obj.children]) { m.obj.remove(ch); ch.geometry.dispose(); }   // no stale contour at the old level
       redraw();
-    }
+    } else if (newValues) m.lastCenter = null;      // contoured again; the old lines stay until the new ones replace them
   }
   for (const [id, m] of S.maps) if (!seen.has(id)) {
     for (const ch of m.obj.children) ch.geometry.dispose();
@@ -673,8 +672,7 @@ function setMaps(list, refinementMap) {
 }
 // mesh contours are drawn in Mesh style only (Slice style shows the map on the slice plane instead)
 function applyMapVisibility() {
-  for (const m of S.maps.values()) m.obj.visible = m.info.visible && SLICE.style !== "slice" && !(MORPH.shown && m.info.kin === "series");
-  MORPH.obj.visible = MORPH.shown && SLICE.style !== "slice";
+  for (const m of S.maps.values()) m.obj.visible = m.info.visible && SLICE.style !== "slice";
   redraw();
 }
 
@@ -724,7 +722,7 @@ function meshLines(buf, color, diff) {
 async function contourMap(id) {
   const m = S.maps.get(id);
   const c = S.center.clone();
-  const level = m.info.level_sigma;
+  const level = m.info.level_sigma, version = m.info.version;
   const url = `/api/map/${id}/mesh?x=${c.x}&y=${c.y}&z=${c.z}&r=${m.info.radius}&level=${level}`;
   const resp = await fetch(url);
   if (!resp.ok) {   // e.g. a column that is not in the MTZ: report once, do not retry for this view
@@ -749,7 +747,7 @@ async function contourMap(id) {
     if (m.info.kind === "diff") color = mesh.sign > 0 ? "#00d000" : "#e00000";
     m.obj.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color })));
   }
-  m.lastCenter = c; m.lastLevel = level;
+  m.lastCenter = c; m.lastLevel = level; m.contouredVersion = version;
   redraw();
 }
 
@@ -1978,6 +1976,16 @@ function renderMapList() {
   if (prev) sel.value = prev;
   else { const d = [...S.maps.values()].find((m) => m.info.kind === "diff" && m.info.visible); if (d) sel.value = d.info.id; }
   renderSliceMapUI();
+  renderMorphMap();
+  if (KIN.st) kinCurrentText();
+}
+// the morph map (while morphing) also gets its controls under the delay series player
+function renderMorphMap() {
+  const box = $("#kin-morph-map");
+  if (!box) return;
+  for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "morph");
+  box.innerHTML = "";
+  for (const [id, m] of S.maps) if (m.info.kin === "morph") box.appendChild(mapItem(id, m, "morph"));
 }
 
 // One map's controls (visibility, scroll-wheel radio, R / Δ, level slider, blur, close), as in the Maps list; owner
@@ -2121,7 +2129,7 @@ function updateLevelUI(m, source = null) {
 let kinLevelTimer = null;
 function kinLevelFollow(m) {
   const st = KIN.st, i = m.info;
-  if (!st || (i.kin !== "series" && i.kin !== "run")) return;
+  if (!st || (i.kin !== "series" && i.kin !== "run" && i.kin !== "morph")) return;
   const unit = st.scale === "rms" ? i.rms : st.scale === "dark" ? (i.dark_rms || i.noise) : (i.noise || i.rms);
   if (!(unit > 0)) return;
   clearTimeout(kinLevelTimer);
@@ -2919,15 +2927,26 @@ function renderKinetic() {
   if (st.index != null && !KIN.scrubbing) sl.value = String(st.index);
   for (const id of ["#kin-prev", "#kin-next", "#kin-play", "#btn-kin-prev", "#btn-kin-next", "#btn-kin-play"]) $(id).disabled = !n;
   const cur = st.index != null ? st.series[st.index] : null;
-  const curShown = cur && S.maps.get(cur.map)?.info.visible;
-  $("#kin-current").textContent = cur ? `${cur.label} · ${cur.name}  (${st.index + 1}/${n})${curShown ? "" : " · hidden: ◀ ▶ or the slider shows it"}`
-    : n ? "" : "no difference maps yet";
+  kinCurrentText();
   renderKinPlot();
   renderRun();
   renderSvd();
   renderMapList();
 }
+function kinCurrentText() {
+  const st = KIN.st;
+  if (!st) return;
+  const n = st.series.length, cur = st.index != null ? st.series[st.index] : null;
+  const curShown = cur && S.maps.get(cur.map)?.info.visible;
+  // while morphing the morph map (its row is just above; its name says how it is made) stands for the current map
+  const sm = MORPH.on && morphMapShown() ? " · shown as the morph map" : "";
+  $("#kin-current").textContent = cur ? `${cur.label} · ${cur.name}  (${st.index + 1}/${n})${sm || (curShown ? "" : " · hidden: ◀ ▶ or the slider shows it")}`
+    : n ? "" : "no difference maps yet";
+}
 async function kinGo(args) {
+  // the pointer moves here at once: the next step (Play) must not start from the delay before, which it would if the
+  // server's note about the new delay arrived after the step began
+  if (KIN.st && args.index != null) KIN.st.index = args.index;
   try { await cmd("kinetic_series", args); } catch (e) { /* shown */ }
 }
 // The map selection follows the series: when the current delay changes, the ● (the map the scroll wheel and ± set) and
@@ -2942,43 +2961,95 @@ function kinSelectionFollow(prevMap, newMap) {
 }
 
 // Morphing: between two delays of the series the view shows the density blended from one map to the next,
-// (1 - t)·map_i + t·map_j, contoured at the level blended the same way (server: maps.morph_mesh). The frames are drawn
-// in their own group; the series maps stay hidden under them and the real map takes over at the end.
+// (1 - t)·map_i + t·map_j, as the morph map (see frameAt), at the series level.
 try { MORPH.on = localStorage.getItem("moorlight.kinMorph") === "1"; } catch {}
-async function morphFrame(a, b, t) {
-  const ma = S.maps.get(a);
-  if (!ma || !S.maps.get(b) || SLICE.style === "slice") return false;
-  const c = S.center.clone();
-  const resp = await fetch(`/api/morph/mesh?a=${a}&b=${b}&t=${t}&x=${c.x}&y=${c.y}&z=${c.z}&r=${ma.info.radius}`);
-  if (!resp.ok) return false;
-  const { lines } = meshLines(await resp.arrayBuffer(), null, true);
-  for (const ch of [...MORPH.obj.children]) { MORPH.obj.remove(ch); ch.geometry.dispose(); }
-  for (const l of lines) MORPH.obj.add(l);
-  MORPH.shown = true;
-  applyMapVisibility();
+// Morph settings: linear blends the two neighbouring delays; a kernel (tophat, triangle, Gaussian, Hann) averages the
+// whole series with weights K(distance / width) on the chosen axis (steps, ps or decades of delay), so the frames are a
+// smoothed series, also on the delays themselves. Remembered per browser.
+const SMOOTH = { kernel: "linear", width: 1, axis: "steps" };
+try { Object.assign(SMOOTH, JSON.parse(localStorage.getItem("moorlight.kinSmooth") || "{}")); } catch {}
+const smoothOn = () => MORPH.on && SMOOTH.kernel !== "linear";
+function kernelW(u) {
+  const a = Math.abs(u);
+  switch (SMOOTH.kernel) {
+    case "tophat": return a <= 1 ? 1 : 0;
+    case "triangle": return Math.max(0, 1 - a);
+    case "gaussian": return a <= 4 ? Math.exp(-0.5 * u * u) : 0;
+    case "hann": return a <= 1 ? 0.5 * (1 + Math.cos(Math.PI * a)) : 0;
+    default: return 0;
+  }
+}
+function seriesAxis() {
+  const ser = KIN.st?.series || [];
+  if (SMOOTH.axis === "steps") return ser.map((x, j) => j);
+  if (SMOOTH.axis === "ps") return ser.map((x) => x.delay ?? 0);
+  const pos = ser.map((x) => x.delay).filter((d) => d > 0);
+  const floor = pos.length ? Math.min(...pos) / 2 : 1e-3;
+  return ser.map((x) => Math.log10(Math.max(x.delay ?? floor, floor)));
+}
+// the maps and weights of the frame at a position along the series (an index; between delays it is fractional)
+function frameWeights(pos) {
+  const ser = KIN.st?.series || [], n = ser.length;
+  if (!n) return [];
+  pos = Math.min(Math.max(pos, 0), n - 1);
+  const i = Math.floor(pos), t = pos - i;
+  if (!smoothOn()) {
+    if (t < 1e-3 || i + 1 >= n) return [{ map: ser[Math.round(pos)].map, w: 1 }];
+    return [{ map: ser[i].map, w: 1 - t }, { map: ser[i + 1].map, w: t }];
+  }
+  const ax = seriesAxis(), at = i + 1 < n ? ax[i] * (1 - t) + ax[i + 1] * t : ax[i];
+  const width = Math.max(1e-6, +SMOOTH.width || 1);
+  let ws = ser.map((x, j) => ({ map: x.map, w: kernelW((ax[j] - at) / width) }));
+  const sum = ws.reduce((a, b) => a + b.w, 0);
+  if (!(sum > 0)) return [{ map: ser[Math.round(pos)].map, w: 1 }];      // narrower than the gap: the nearest delay
+  ws = ws.map((x) => ({ map: x.map, w: x.w / sum })).filter((x) => x.w > 1e-3);
+  const s2 = ws.reduce((a, b) => a + b.w, 0);
+  return ws.map((x) => ({ map: x.map, w: x.w / s2 }));
+}
+// The morph map: one map of its own (server: kinetic_morph) that is the series averaged with the frame's weights. It
+// has every control of a map (level, blur, close) and is contoured like any map; a frame only changes its values.
+function morphLabel(pos, ws) {
+  const ser = KIN.st?.series || [], i = Math.round(Math.min(Math.max(pos, 0), ser.length - 1));
+  const at = Math.abs(pos - i) < 1e-3 ? ser[i]?.label : `${ser[Math.floor(pos)]?.label} → ${ser[Math.ceil(pos)]?.label}`;
+  const unitW = { steps: " steps", ps: " ps", log: " decades" }[SMOOTH.axis];
+  const how = smoothOn() ? `${SMOOTH.kernel} ${SMOOTH.kernel === "gaussian" ? "σ" : "±"}${SMOOTH.width}${unitW}, ${ws.length} maps` : (ws.length > 1 ? "blend" : "");
+  return `morph · ${at}${how ? ` (${how})` : ""}`;
+}
+async function frameAt(pos) {
+  const ws = frameWeights(pos);
+  if (!ws.length) return false;
+  const key = JSON.stringify(ws.map((x) => [x.map, +x.w.toFixed(4)]));
+  if (MORPH.shown && MORPH.key === key && S.maps.get(MORPH.mapId)?.info.visible) return true;   // already shown
+  const r = await cmd("kinetic_morph", { weights: Object.fromEntries(ws.map((x) => [x.map, x.w])), label: morphLabel(pos, ws) });
+  Object.assign(MORPH, { shown: true, mapId: r.map, key, pos, nmaps: ws.length });
+  if (S.scrollMap !== r.map) { S.scrollMap = r.map; pushView(); }      // scroll and +/- set the morph map's level
+  await waitContoured(r.map, 1500, r.version);
   return true;
 }
+// a morph map on screen (also one made before this page was loaded)
+const morphMapShown = () => [...S.maps.values()].some((m) => m.info.kin === "morph" && m.info.visible);
 function morphEnd() {
-  for (const ch of [...MORPH.obj.children]) { MORPH.obj.remove(ch); ch.geometry.dispose(); }
   MORPH.shown = false;
-  applyMapVisibility();
+  MORPH.key = null;
+  return cmd("kinetic_morph_off").catch(() => {});
 }
-function morphTo(a, b, t) {        // latest wins: while one frame is fetched, only the newest request waits
-  MORPH.want = [a, b, t];
+function morphTo(pos) {           // latest wins: while one frame is made, only the newest request waits
+  MORPH.want = [pos];
   if (MORPH.busy) return;
   (async () => {
     MORPH.busy = true;
-    while (MORPH.want) { const w = MORPH.want; MORPH.want = null; await morphFrame(...w); }
+    while (MORPH.want) { const w = MORPH.want; MORPH.want = null; try { await frameAt(...w); } catch {} }
     MORPH.busy = false;
   })();
 }
-function waitContoured(id, ms) {   // until that map's own contour for the current view and level is drawn
+function waitContoured(id, ms, version = null) {   // until that map's contour (of this version) for the current view is drawn
   return new Promise((res) => {
     const t0 = performance.now();
     const tick = () => {
       const m = S.maps.get(id);
-      if (!m || (m.lastLevel === m.info.level_sigma && m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5) || performance.now() - t0 > ms) res();
-      else setTimeout(tick, 40);
+      const done = m && m.lastLevel === m.info.level_sigma && m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5 &&
+        (version == null || (m.contouredVersion ?? -1) >= version);
+      if (!m || done || performance.now() - t0 > ms) res(); else setTimeout(tick, 25);
     };
     tick();
   });
@@ -2986,22 +3057,21 @@ function waitContoured(id, ms) {   // until that map's own contour for the curre
 const MORPH_FRAMES = 8, STEP_MS = 900;
 async function morphStep(d) {
   const st = KIN.st, n = st.series.length;
-  const shown = st.series.some((x) => S.maps.get(x.map)?.info.visible);
   const i = st.index ?? 0, j = (i + d + n) % n;
-  if (!shown || (d > 0 && j < i) || (d < 0 && j > i) || SLICE.style === "slice") {   // nothing to blend from, or a wrap: jump
-    await kinGo({ index: shown ? j : i });
+  const shown = MORPH.shown || morphMapShown();
+  if (!shown || (d > 0 && j < i) || (d < 0 && j > i)) {    // nothing shown yet, or a wrap: jump
+    const to = shown ? j : i;
+    await kinGo({ index: to, show: false });
+    await frameAt(to);
     return;
   }
-  const a = st.series[i].map, b = st.series[j].map;
-  for (let k = 1; k < MORPH_FRAMES; k++) {
-    const t0 = performance.now();
-    await morphFrame(a, b, k / MORPH_FRAMES);
-    const left = STEP_MS / MORPH_FRAMES - (performance.now() - t0);
-    if (left > 0) await sleep(left);
+  const t0 = performance.now(), dt = STEP_MS / MORPH_FRAMES;
+  for (let k = 1; k <= MORPH_FRAMES; k++) {
+    await frameAt(i + d * k / MORPH_FRAMES);
+    const wait = t0 + k * dt - performance.now();
+    if (wait > 0) await sleep(wait);                   // a steady clock; a slow frame is shown when it is ready
   }
-  await kinGo({ index: j });
-  await waitContoured(b, 1500);
-  morphEnd();
+  await kinGo({ index: j, show: false });
 }
 async function kinStep(d) {
   const st = KIN.st;
@@ -3489,27 +3559,44 @@ $("#kin-slider").addEventListener("input", (e) => {
   const v = +e.target.value, st = KIN.st;
   if (!MORPH.on || !st?.series.length) { kinGo({ index: Math.round(v) }); return; }
   KIN.scrubbing = true;
-  const i = Math.min(Math.floor(v), st.series.length - 1), t = v - i;
-  if (t < 0.01 || i + 1 >= st.series.length) morphTo(st.series[i].map, st.series[i].map, 0);
-  else morphTo(st.series[i].map, st.series[i + 1].map, t);
+  morphTo(v);
 });
 $("#kin-slider").addEventListener("change", async (e) => {
   if (!MORPH.on) return;
   const j = Math.round(+e.target.value), st = KIN.st;
   e.target.value = String(j);
   KIN.scrubbing = false;
-  await kinGo({ index: j });
-  if (st?.series[j]) await waitContoured(st.series[j].map, 1500);
-  MORPH.want = null;
-  while (MORPH.busy) await sleep(30);
-  morphEnd();
+  await kinGo({ index: j, show: false });
+  morphTo(j);                                        // the morph map stays, at the delay let go on
 });
 $("#kin-morph").checked = MORPH.on;
+function smoothUI() {
+  $("#kin-smooth-row").classList.toggle("hidden", !MORPH.on);
+  $("#kin-kernel").value = SMOOTH.kernel;
+  $("#kin-kw").value = SMOOTH.width;
+  $("#kin-kaxis").value = SMOOTH.axis;
+  const k = SMOOTH.kernel !== "linear";
+  $("#kin-kw-label").classList.toggle("hidden", !k);
+  $("#kin-kaxis").classList.toggle("hidden", !k);
+  $("#kin-kw-label").firstChild.textContent = SMOOTH.kernel === "gaussian" ? "σ " : "half-width ";
+}
+function smoothChanged() {
+  try { localStorage.setItem("moorlight.kinSmooth", JSON.stringify(SMOOTH)); } catch {}
+  smoothUI();
+  if (MORPH.on) { if (KIN.st?.index != null && KIN.st.series.length) morphTo(KIN.st.index); }
+  else if (MORPH.shown) morphEnd();
+  kinCurrentText();
+}
 $("#kin-morph").onchange = (e) => {
   MORPH.on = e.target.checked;
   try { localStorage.setItem("moorlight.kinMorph", MORPH.on ? "1" : "0"); } catch {}
   $("#kin-slider").step = MORPH.on ? "0.02" : "1";
+  smoothChanged();
 };
+$("#kin-kernel").onchange = (e) => { SMOOTH.kernel = e.target.value; smoothChanged(); };
+$("#kin-kw").onchange = (e) => { if (+e.target.value > 0) { SMOOTH.width = +e.target.value; smoothChanged(); } };
+$("#kin-kaxis").onchange = (e) => { SMOOTH.axis = e.target.value; smoothChanged(); };
+smoothUI();
 $("#kin-slider").step = MORPH.on ? "0.02" : "1";
 for (const [a, b] of [["#kin-prev", -1], ["#btn-kin-prev", -1], ["#kin-next", 1], ["#btn-kin-next", 1]]) $(a).onclick = () => kinStep(b);
 $("#kin-play").onclick = () => kinPlay();

@@ -1140,7 +1140,7 @@ class Session(KineticMixin, AnalysisMixin):
                 e["active"] = True
             out["models"].append(e)
         for x in self.maps.values():
-            if not getattr(x, "path", None) or x.series or getattr(x, "kin_run", False) or getattr(x, "kin_svd", None):   # Kinetic tab: its data sets and run are saved instead
+            if not getattr(x, "path", None) or x.series or getattr(x, "kin_run", False) or getattr(x, "kin_svd", None) or getattr(x, "kin_morph", False):   # Kinetic tab: its data sets and run are saved instead
                 continue
             e = {"path": rel(x.path), "name": x.name, "kind": x.kind, "visible": bool(x.visible),
                  "level_sigma": round(float(x.level_sigma), 6), "radius": x.radius, "color": x.color}

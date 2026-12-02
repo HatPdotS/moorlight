@@ -162,11 +162,16 @@ traces of a site against delay, and a view of a kinetic refinement run.
   the nearest map still shown. A level set on any series or run map (scroll wheel, slider, ±) becomes the series
   level, so every delay keeps it. Stepping moves the map selection with it: the ● (the map the scroll wheel and ± set)
   and an open data set row follow the current delay.
-- **Morph** (checkbox next to Play): steps and Play blend from one delay to the next, drawing the density
-  (1 − t)·map_i + t·map_j at the level blended the same way, in 8 frames per step; the slider then also stops between
-  delays to show the blend and settles on the nearest delay when released. The server contours the blend around the
-  view centre (`/api/morph/mesh`). The level is in noise SD
-  (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
+- **Morph** (checkbox next to Play): steps and Play blend from one delay to the next, showing the density
+  (1 − t)·map_i + t·map_j in 8 frames per step; the slider then also stops between delays to show the blend and
+  settles on the nearest delay when released. With a smoothing kernel instead of linear (tophat, triangle, Gaussian,
+  Hann; a half-width or σ in steps, ps or decades of delay), every frame is the series averaged with weights
+  K(distance / width), also on the delays themselves, and the smoothed map stays on screen while stepping, playing
+  and scrubbing. The frame is a map of its own, the **morph map** (`kinetic_morph`), shown under the player and in the
+  Maps list with the usual controls (●, level, blur, close); each frame replaces its density in place, so a blur set
+  on it stays. Its level is the series level: its noise is the maps' noise averaged with the same weights, so a level
+  in noise SD is the same absolute contour as on the series maps (the averaged map's own noise is lower). Unticking
+  morph removes it and shows the series map at the pointer (`kinetic_morph_off`).
 - **Contour scale** (next to the level): *noise SD* from the reciprocal-space sigmas (trusted as they are), *map rms*
   (each map's own rms, Coot's σ) or *× dark rms* (the rms of the reference's density, |Fo_dark| on the same phases
   with the same weight). One level applies to the series, run and decomposition maps; switching the scale converts

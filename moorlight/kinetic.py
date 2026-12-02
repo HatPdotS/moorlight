@@ -833,7 +833,7 @@ class KineticMixin:
         """The Kinetic tab's difference maps: the series and the run's map (one of them shown at a time), and with svd
         the SVD component maps (shown and hidden like any other map)."""
         return [x for x in self.maps.values() if getattr(x, "kin_ds", None) is not None or getattr(x, "kin_run", False)
-                or (svd and getattr(x, "kin_svd", None) is not None)]
+                or getattr(x, "kin_morph", False) or (svd and getattr(x, "kin_svd", None) is not None)]
 
     def _show_only(self, shown):
         for x in self._kin_maps():
@@ -901,6 +901,64 @@ class KineticMixin:
         return {"index": i, "of": len(series), "map": x.id, "name": d["name"], "delay": d["delay"],
                 "delay_text": fmt_delay(d["delay"]), "level": self.kin["level"], "scale": self.kin["scale"],
                 "level_abs": self.kin["level"] * self._unit(x)}
+
+    # ---------------------------------------------------------------- morph
+    @command("Kinetic: the morph map: a map of its own that is the series maps averaged with weights (the viewer's morph "
+             "frames: two neighbouring delays blended, or the series smoothed with a kernel). It has all the controls "
+             "of a map and the series' level; shown alone among the series and run maps. Updated in place each frame.",
+             {"weights": ("object", "{map id: weight}; normalised to sum 1"), "label": ("string", "what it shows"),
+              "show": ("boolean", "show it (default true)")}, view_only=True)
+    def kinetic_morph(self, weights, label=None, show=True):
+        ws = {int(k): float(v) for k, v in (weights or {}).items() if float(v) != 0.0}
+        if not ws:
+            raise ValueError("no weights")
+        missing = [k for k in ws if k not in self.maps]
+        if missing:
+            raise ValueError(f"no maps {missing}")
+        total = sum(ws.values())
+        ws = {k: v / total for k, v in ws.items()}
+        maps = [(self.maps[k], w) for k, w in ws.items()]
+        g0 = maps[0][0].grid
+        arr = np.zeros(np.array(g0, copy=False).shape, dtype=np.float32)
+        for x, w in maps:
+            a = np.array(x.grid, copy=False)
+            if a.shape != arr.shape:
+                raise ValueError(f"map {x.id} is on another grid ({a.shape} against {arr.shape})")
+            arr += np.float32(w) * (a - np.float32(x.mean))
+        grid = gemmi.FloatGrid(arr, g0.unit_cell, g0.spacegroup)
+        noise = sum(w * (x.noise or 0) for x, w in maps) or None
+        dark = sum(w * (getattr(x, "dark_rms", None) or 0) for x, w in maps) or None
+        with self.lock:
+            x = next((m for m in self.maps.values() if getattr(m, "kin_morph", False)), None)
+            if x is None:
+                x = XMap(label or "morph", grid, "diff", "morph")
+                x.kin_morph = True
+                x.radius = maps[0][0].radius
+                self.maps[x.id] = x
+            else:
+                x.set_base(grid)            # keeps a blur B set on the morph map
+            if label:
+                x.name = label
+            x.noise, x.dark_rms = noise, dark
+            x.morph_weights = ws
+            self._set_level(x)
+            if show:
+                x.visible = True
+                self._show_only(x)
+        self.push_maps()
+        return {"map": x.id, "maps": len(ws), "version": x.version}
+
+    @command("Kinetic: remove the morph map; the series map at the current delay is shown instead.", {}, view_only=True)
+    def kinetic_morph_off(self):
+        x = next((m for m in self.maps.values() if getattr(m, "kin_morph", False)), None)
+        if x is not None:
+            self.maps.pop(x.id)
+        series = self._series()
+        if series:
+            self._show_only(series[self._current(series)])
+        self.push_maps()
+        self.push_kinetic()
+        return "ok"
 
     # ---------------------------------------------------------------- traces
     @command("Kinetic: trace of a site over the delay series: the mean of every series map in a sphere at an atom (or "

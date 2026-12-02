@@ -131,26 +131,6 @@ class App:
                             "max_sigma": x.max_sigma}, meshes)
         return web.Response(body=body, content_type="application/octet-stream")
 
-    async def morph(self, request):
-        """Contours of a weighted sum of maps (Kinetic tab's morph): maps=a,b[,c,d] and w=weights (or a, b, t for a
-        linear blend), around x y z within r."""
-        from .maps import morph_mesh
-        q = request.query
-        if "maps" in q:
-            ids = [int(v) for v in q["maps"].split(",")]
-            weights = [float(v) for v in q["w"].split(",")]
-        else:
-            t = float(q.get("t", 0.5))
-            ids, weights = [int(q["a"]), int(q["b"])], [1 - t, t]
-        maps = [self.s.maps.get(i) for i in ids]
-        if any(x is None for x in maps) or len(maps) != len(weights):
-            raise web.HTTPNotFound()
-        center = [float(q["x"]), float(q["y"]), float(q["z"])]
-        radius = float(q.get("r", maps[0].radius))
-        meshes, level = await asyncio.to_thread(morph_mesh, maps, weights, center, radius)
-        body = pack_meshes({"morph": ids, "weights": weights, "center": center, "level_abs": level}, meshes)
-        return web.Response(body=body, content_type="application/octet-stream")
-
     async def box(self, request):
         """Map values in sigma on a cube around a point (for map slices): uint32 header length, JSON header
         {n, origin, step} padded to 4 bytes, then float32 values [i][j][k]."""
@@ -261,7 +241,6 @@ class App:
         app.router.add_get("/api/state", self.full_state)
         app.router.add_get("/api/map/{id}/mesh", self.mesh)
         app.router.add_get("/api/map/{id}/box", self.box)
-        app.router.add_get("/api/morph/mesh", self.morph)
         app.router.add_get("/api/figure/surfaces", self.figure_surfaces)
         app.router.add_get("/ws", self.ws)
         app.router.add_static("/static", WEB)

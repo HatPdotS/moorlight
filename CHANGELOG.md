@@ -2,6 +2,13 @@
 
 ## 0.4.0 (unreleased)
 
+- **Morph map:** the morph frames are a map object (`kinetic_morph` / `kinetic_morph_off`), shown under the player
+  and in the Maps list with the usual controls (●, level, blur, close), at the series level; the server-side
+  mesh-only morph (`/api/morph/mesh`) is gone.
+- Morph fix: a step no longer starts again from the previous delay during Play (the pointer moves at once), so the
+  view does not jump back; frames are shown on a steady clock and a frame already on screen is not made again.
+- **Morph smoothing:** besides linear, kernels tophat, triangle, Gaussian and Hann with a half-width or σ in steps, ps
+  or decades of delay; the smoothed series stays on screen while stepping, playing and scrubbing.
 - **Analysis tab** (after Fiji's ROI Manager, Measure, Results and Macro Recorder): sites, measurements of them over
   the delay series or the kinetic run, an index of results with versions (rerun keeps the old ones), plots, figures
   and CSV, decomposition runs and Claude's tables as results, and a recorder of every analysis command; stored in

@@ -240,6 +240,7 @@ class XMap:
         self.series = False    # a map of the Kinetic tab's delay series (kinetic.py)
         self.noise = None      # noise rms in map units (difference maps of the Kinetic tab), for levels in noise SD
         self.dark_rms = None   # rms of the dark density through the same weight (Kinetic tab), for levels relative to it
+        self.version = 0       # counts changes of the values (the viewer contours again when it changes)
 
     @property
     def grid(self) -> gemmi.FloatGrid:
@@ -251,6 +252,7 @@ class XMap:
     @grid.setter
     def grid(self, g):
         self._grid = g
+        self.version = getattr(self, "version", 0) + 1
         arr = np.array(g, copy=False)
         self.mean = float(arr.mean())
         self.rms = float(arr.std())
@@ -325,8 +327,9 @@ class XMap:
             "max_sigma": None if self.max_sigma is None else round(self.max_sigma, 2),
             "b_blur": self.b_blur,
             "b_limits": list(self.b_limits(estimate=False)),
-            "series": self.series, "noise": self.noise, "dark_rms": self.dark_rms,
+            "series": self.series, "noise": self.noise, "dark_rms": self.dark_rms, "version": self.version,
             "kin": "series" if getattr(self, "kin_ds", None) is not None else "run" if getattr(self, "kin_run", False)
+                   else "morph" if getattr(self, "kin_morph", False)
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 
@@ -548,38 +551,6 @@ def _rms_estimate(mtz, f, d_min=None):
     # multiplicity: each ASU reflection stands for |G|/|stabiliser| P1 reflections, x2 for Friedel mates
     n_p1 = len(ops) * 2
     return float(np.sqrt(n_p1 * (col ** 2).sum()) / mtz.cell.volume) if len(col) else 1.0
-
-
-def morph_mesh(maps, weights, center, radius):
-    """Chicken-wire contours of a weighted sum of difference maps around center: the density sum_k w_k (map_k - mean_k),
-    contoured at sum_k w_k L_k with L = level_sigma x rms of each map (both signs). Two maps with weights (1 - t, t)
-    blend linearly between them; four with Catmull-Rom weights give a cubic path through neighbouring maps. All maps are
-    sampled on one cube at the finest of their spacings."""
-    step = min(x.spacing() for x in maps)
-    n = int(np.ceil(2 * radius / step)) + 1
-    origin = np.asarray(center, dtype=float) - radius
-    tr = gemmi.Transform()
-    tr.mat.fromlist([[step, 0, 0], [0, step, 0], [0, 0, step]])
-    tr.vec.fromlist(origin.tolist())
-    arr = np.zeros((n, n, n), dtype=np.float32)
-    tmp = np.zeros((n, n, n), dtype=np.float32)
-    level = 0.0
-    for x, w in zip(maps, weights):
-        if w == 0:
-            continue
-        x.grid.interpolate_values(tmp, tr)
-        arr += np.float32(w) * (tmp - np.float32(x.mean))
-        level += w * x.level_sigma * x.rms
-    level = abs(level) or 1e-12
-    out = []
-    for sign in (1, -1):
-        av = arr if sign > 0 else -arr
-        if av.max() < level:
-            out.append((sign, np.zeros((0, 3), np.float32), np.zeros((0,), np.uint32)))
-            continue
-        verts, e = chicken_wire(av, level)
-        out.append((sign, (verts * step + origin).astype(np.float32), e))
-    return out, level
 
 
 def pack_meshes(header: dict, meshes):
