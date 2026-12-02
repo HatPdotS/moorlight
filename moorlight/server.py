@@ -130,6 +130,19 @@ class App:
                             "max_sigma": x.max_sigma}, meshes)
         return web.Response(body=body, content_type="application/octet-stream")
 
+    async def morph(self, request):
+        """Contours between two maps (Kinetic tab's delay series player): a, b map ids, t fraction, x y z r."""
+        from .maps import morph_mesh
+        q = request.query
+        a, b = self.s.maps.get(int(q["a"])), self.s.maps.get(int(q["b"]))
+        if a is None or b is None:
+            raise web.HTTPNotFound()
+        center = [float(q["x"]), float(q["y"]), float(q["z"])]
+        radius = float(q.get("r", a.radius))
+        meshes, level = await asyncio.to_thread(morph_mesh, a, b, float(q.get("t", 0.5)), center, radius)
+        body = pack_meshes({"morph": [a.id, b.id, float(q.get("t", 0.5))], "center": center, "level_abs": level}, meshes)
+        return web.Response(body=body, content_type="application/octet-stream")
+
     async def box(self, request):
         """Map values in sigma on a cube around a point (for map slices): uint32 header length, JSON header
         {n, origin, step} padded to 4 bytes, then float32 values [i][j][k]."""
@@ -240,6 +253,7 @@ class App:
         app.router.add_get("/api/state", self.full_state)
         app.router.add_get("/api/map/{id}/mesh", self.mesh)
         app.router.add_get("/api/map/{id}/box", self.box)
+        app.router.add_get("/api/morph/mesh", self.morph)
         app.router.add_get("/api/figure/surfaces", self.figure_surfaces)
         app.router.add_get("/ws", self.ws)
         app.router.add_static("/static", WEB)

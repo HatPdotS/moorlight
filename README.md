@@ -160,7 +160,12 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The series pointer (slider,
   current delay, highlighted row and trace point) follows maps ticked in any list; unticking the current one moves it to
   the nearest map still shown. A level set on any series or run map (scroll wheel, slider, ±) becomes the series
-  level, so every delay keeps it. The level is in noise SD
+  level, so every delay keeps it. Stepping moves the map selection with it: the ● (the map the scroll wheel and ± set)
+  and an open data set row follow the current delay.
+- **Morph** (checkbox next to Play): steps and Play blend from one delay to the next, drawing the density
+  (1 − t)·map_i + t·map_j at the level blended the same way, in 8 frames per step; the slider then also stops between
+  delays to show the blend and settles on the nearest delay when released. The server contours the blend around the
+  view centre (`/api/morph/mesh`). The level is in noise SD
   (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
 - **Contour scale** (next to the level): *noise SD* from the reciprocal-space sigmas (trusted as they are), *map rms*
   (each map's own rms, Coot's σ) or *× dark rms* (the rms of the reference's density, |Fo_dark| on the same phases

@@ -42,6 +42,10 @@ const rot = new THREE.Group();     // rotation about the centre
 const world = new THREE.Group();   // translation (-centre)
 rot.add(world); scene.add(rot);
 const overlay = new THREE.Group(); world.add(overlay);
+// morph frames of the Kinetic tab's delay series (see morphFrame); declared here, before anything draws maps
+const MORPH = { obj: new THREE.Group(), on: false, shown: false, busy: false, want: null, stepping: false };
+world.add(MORPH.obj);
+MORPH.obj.visible = false;
 scene.add(new THREE.AmbientLight(0xffffff, 1.1));
 const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
 keyLight.position.set(0.4, 0.6, 1);  // fixed relative to the viewer (the model rotates, not the camera)
@@ -667,7 +671,8 @@ function setMaps(list, refinementMap) {
 }
 // mesh contours are drawn in Mesh style only (Slice style shows the map on the slice plane instead)
 function applyMapVisibility() {
-  for (const m of S.maps.values()) m.obj.visible = m.info.visible && SLICE.style !== "slice";
+  for (const m of S.maps.values()) m.obj.visible = m.info.visible && SLICE.style !== "slice" && !(MORPH.shown && m.info.kin === "series");
+  MORPH.obj.visible = MORPH.shown && SLICE.style !== "slice";
   redraw();
 }
 
@@ -695,6 +700,24 @@ async function contourAll() {
     contourBusy = false;
     if (contourAgain) scheduleContour();   // a change arrived meanwhile (e.g. a scroll still going on)
   }
+}
+// Line segments of a mesh payload (u32 header length, JSON header, f32 vertices / u32 edges per mesh): difference maps
+// green (+) and red (-), other maps in their colour.
+function meshLines(buf, color, diff) {
+  const hlen = new DataView(buf).getUint32(0, true);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+  let off = 4 + hlen;
+  const lines = [];
+  for (const mesh of header.meshes) {
+    const verts = new Float32Array(buf, off, mesh.nverts * 3); off += mesh.nverts * 12;
+    const edges = new Uint32Array(buf, off, mesh.nedges); off += mesh.nedges * 4;
+    if (!mesh.nverts) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(verts.slice(), 3));
+    g.setIndex(new THREE.BufferAttribute(edges.slice(), 1));
+    lines.push(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: diff ? (mesh.sign > 0 ? "#00d000" : "#e00000") : color })));
+  }
+  return { header, lines };
 }
 async function contourMap(id) {
   const m = S.maps.get(id);
@@ -2708,7 +2731,9 @@ function showSideTab(name) {
   if (name === "svd") renderSvd();
 }
 function setKinetic(st) {
+  const prev = KIN.st && KIN.st.index != null ? KIN.st.series[KIN.st.index]?.map : null;
   KIN.st = st;
+  kinSelectionFollow(prev, st.index != null ? st.series[st.index]?.map : null);
   renderKinetic();
 }
 // Data sets: every row is its difference map. The tick shows or hides the map as in the Maps list (unticked to
@@ -2843,7 +2868,7 @@ function renderKinetic() {
   const n = st.series.length, sl = $("#kin-slider");
   sl.max = String(Math.max(0, n - 1));
   sl.disabled = !n;
-  if (st.index != null) sl.value = String(st.index);
+  if (st.index != null && !KIN.scrubbing) sl.value = String(st.index);
   for (const id of ["#kin-prev", "#kin-next", "#kin-play", "#btn-kin-prev", "#btn-kin-next", "#btn-kin-play"]) $(id).disabled = !n;
   const cur = st.index != null ? st.series[st.index] : null;
   const curShown = cur && S.maps.get(cur.map)?.info.visible;
@@ -2857,9 +2882,88 @@ function renderKinetic() {
 async function kinGo(args) {
   try { await cmd("kinetic_series", args); } catch (e) { /* shown */ }
 }
+// The map selection follows the series: when the current delay changes, the ● (the map the scroll wheel and ± set) and
+// an open row of the data set list move from the previous delay's map to the new one.
+function kinSelectionFollow(prevMap, newMap) {
+  if (prevMap == null || newMap == null || prevMap === newMap) return;
+  const st = KIN.st;
+  if (S.scrollMap === prevMap || !S.maps.get(S.scrollMap)?.info.visible) { S.scrollMap = newMap; pushView(); }
+  const ds = (id) => st.datasets.find((d) => d.map === id)?.id;
+  const a = ds(prevMap), b = ds(newMap);
+  if (a != null && b != null && KIN.open.has(a)) { KIN.open.delete(a); KIN.open.add(b); }
+}
+
+// Morphing: between two delays of the series the view shows the density blended from one map to the next,
+// (1 - t)·map_i + t·map_j, contoured at the level blended the same way (server: maps.morph_mesh). The frames are drawn
+// in their own group; the series maps stay hidden under them and the real map takes over at the end.
+try { MORPH.on = localStorage.getItem("moorlight.kinMorph") === "1"; } catch {}
+async function morphFrame(a, b, t) {
+  const ma = S.maps.get(a);
+  if (!ma || !S.maps.get(b) || SLICE.style === "slice") return false;
+  const c = S.center.clone();
+  const resp = await fetch(`/api/morph/mesh?a=${a}&b=${b}&t=${t}&x=${c.x}&y=${c.y}&z=${c.z}&r=${ma.info.radius}`);
+  if (!resp.ok) return false;
+  const { lines } = meshLines(await resp.arrayBuffer(), null, true);
+  for (const ch of [...MORPH.obj.children]) { MORPH.obj.remove(ch); ch.geometry.dispose(); }
+  for (const l of lines) MORPH.obj.add(l);
+  MORPH.shown = true;
+  applyMapVisibility();
+  return true;
+}
+function morphEnd() {
+  for (const ch of [...MORPH.obj.children]) { MORPH.obj.remove(ch); ch.geometry.dispose(); }
+  MORPH.shown = false;
+  applyMapVisibility();
+}
+function morphTo(a, b, t) {        // latest wins: while one frame is fetched, only the newest request waits
+  MORPH.want = [a, b, t];
+  if (MORPH.busy) return;
+  (async () => {
+    MORPH.busy = true;
+    while (MORPH.want) { const w = MORPH.want; MORPH.want = null; await morphFrame(...w); }
+    MORPH.busy = false;
+  })();
+}
+function waitContoured(id, ms) {   // until that map's own contour for the current view and level is drawn
+  return new Promise((res) => {
+    const t0 = performance.now();
+    const tick = () => {
+      const m = S.maps.get(id);
+      if (!m || (m.lastLevel === m.info.level_sigma && m.lastCenter && m.lastCenter.distanceTo(S.center) < 0.5) || performance.now() - t0 > ms) res();
+      else setTimeout(tick, 40);
+    };
+    tick();
+  });
+}
+const MORPH_FRAMES = 8, STEP_MS = 900;
+async function morphStep(d) {
+  const st = KIN.st, n = st.series.length;
+  const shown = st.series.some((x) => S.maps.get(x.map)?.info.visible);
+  const i = st.index ?? 0, j = (i + d + n) % n;
+  if (!shown || (d > 0 && j < i) || (d < 0 && j > i) || SLICE.style === "slice") {   // nothing to blend from, or a wrap: jump
+    await kinGo({ index: shown ? j : i });
+    return;
+  }
+  const a = st.series[i].map, b = st.series[j].map;
+  for (let k = 1; k < MORPH_FRAMES; k++) {
+    const t0 = performance.now();
+    await morphFrame(a, b, k / MORPH_FRAMES);
+    const left = STEP_MS / MORPH_FRAMES - (performance.now() - t0);
+    if (left > 0) await sleep(left);
+  }
+  await kinGo({ index: j });
+  await waitContoured(b, 1500);
+  morphEnd();
+}
 async function kinStep(d) {
   const st = KIN.st;
   if (!st?.series.length) return;
+  if (MORPH.on) {
+    if (MORPH.stepping) return;
+    MORPH.stepping = true;
+    try { await morphStep(d); } finally { MORPH.stepping = false; }
+    return;
+  }
   const shown = st.series.some((x) => S.maps.get(x.map)?.info.visible);
   const n = st.series.length, i = shown ? ((st.index ?? 0) + d + n) % n : (st.index ?? 0);   // from nothing shown: the current delay
   await kinGo({ index: i });
@@ -2868,8 +2972,8 @@ async function kinPlay(on) {
   KIN.playing = on ?? !KIN.playing;
   for (const b of [$("#kin-play"), $("#btn-kin-play")]) { b.setAttribute("aria-pressed", String(KIN.playing)); b.textContent = KIN.playing ? "Pause" : "Play"; }
   while (KIN.playing) {
-    await kinStep(1);
-    await sleep(900);
+    if (MORPH.on) await kinStep(1);       // a morph step takes its own time
+    else { await kinStep(1); await sleep(STEP_MS); }
   }
 }
 let lastTrace = null;
@@ -3144,7 +3248,32 @@ $("#btn-kin-compute").onclick = kinCompute;
 $("#kin-cancel").onclick = () => cmd("kinetic_cancel");
 $("#kin-clear").onclick = () => KIN.st?.datasets.length && confirm(`Remove all ${KIN.st.datasets.length} data sets and their difference maps?`) &&
   cmd("kinetic_remove_data", { datasets: "all" });
-$("#kin-slider").addEventListener("input", (e) => kinGo({ index: +e.target.value }));
+$("#kin-slider").addEventListener("input", (e) => {
+  const v = +e.target.value, st = KIN.st;
+  if (!MORPH.on || !st?.series.length) { kinGo({ index: Math.round(v) }); return; }
+  KIN.scrubbing = true;
+  const i = Math.min(Math.floor(v), st.series.length - 1), t = v - i;
+  if (t < 0.01 || i + 1 >= st.series.length) morphTo(st.series[i].map, st.series[i].map, 0);
+  else morphTo(st.series[i].map, st.series[i + 1].map, t);
+});
+$("#kin-slider").addEventListener("change", async (e) => {
+  if (!MORPH.on) return;
+  const j = Math.round(+e.target.value), st = KIN.st;
+  e.target.value = String(j);
+  KIN.scrubbing = false;
+  await kinGo({ index: j });
+  if (st?.series[j]) await waitContoured(st.series[j].map, 1500);
+  MORPH.want = null;
+  while (MORPH.busy) await sleep(30);
+  morphEnd();
+});
+$("#kin-morph").checked = MORPH.on;
+$("#kin-morph").onchange = (e) => {
+  MORPH.on = e.target.checked;
+  try { localStorage.setItem("moorlight.kinMorph", MORPH.on ? "1" : "0"); } catch {}
+  $("#kin-slider").step = MORPH.on ? "0.02" : "1";
+};
+$("#kin-slider").step = MORPH.on ? "0.02" : "1";
 for (const [a, b] of [["#kin-prev", -1], ["#btn-kin-prev", -1], ["#kin-next", 1], ["#btn-kin-next", 1]]) $(a).onclick = () => kinStep(b);
 $("#kin-play").onclick = () => kinPlay();
 $("#btn-kin-play").onclick = () => kinPlay();

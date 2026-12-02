@@ -550,6 +550,36 @@ def _rms_estimate(mtz, f, d_min=None):
     return float(np.sqrt(n_p1 * (col ** 2).sum()) / mtz.cell.volume) if len(col) else 1.0
 
 
+def morph_mesh(a, b, t, center, radius):
+    """Chicken-wire contours of the map between difference maps a and b at fraction t (0: a, 1: b): the density
+    (1 - t)(a - mean_a) + t (b - mean_b), contoured at the level interpolated the same way, (1 - t) L_a + t L_b, with
+    L = level_sigma x rms of each map (both signs). Both maps are sampled on one cube at the finer of their spacings."""
+    t = min(max(float(t), 0.0), 1.0)
+    step = min(a.spacing(), b.spacing())
+    n = int(np.ceil(2 * radius / step)) + 1
+    origin = np.asarray(center, dtype=float) - radius
+    tr = gemmi.Transform()
+    tr.mat.fromlist([[step, 0, 0], [0, step, 0], [0, 0, step]])
+    tr.vec.fromlist(origin.tolist())
+    arr = np.zeros((n, n, n), dtype=np.float32)
+    tmp = np.zeros((n, n, n), dtype=np.float32)
+    for x, w in ((a, 1 - t), (b, t)):
+        if w == 0:
+            continue
+        x.grid.interpolate_values(tmp, tr)
+        arr += w * (tmp - x.mean)
+    level = (1 - t) * a.level_sigma * a.rms + t * b.level_sigma * b.rms
+    out = []
+    for sign in (1, -1):
+        av = arr if sign > 0 else -arr
+        if av.max() < level:
+            out.append((sign, np.zeros((0, 3), np.float32), np.zeros((0,), np.uint32)))
+            continue
+        verts, e = chicken_wire(av, level)
+        out.append((sign, (verts * step + origin).astype(np.float32), e))
+    return out, level
+
+
 def pack_meshes(header: dict, meshes):
     """Binary payload: u32 header length, JSON header, then f32 vertices / u32 edges per mesh."""
     parts = []

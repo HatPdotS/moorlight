@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- **Kinetic morph:** steps, Play and the slider blend from one delay to the next (density and level interpolated,
+  8 frames per step). Stepping also moves the ● map and an open data set row to the current delay.
 - Kinetic: a level set on a series or run map becomes the series level (every delay keeps it), and a map whose
   level changes drops its old contour, so stepping no longer flashes a stale level.
 - Kinetic run: its selection and the delay series' pointer follow each other by data set name (series steps move the

@@ -207,7 +207,8 @@
         <h3>Delay series</h3>
         <div class="row kin-series"><button id="kin-prev" title="Previous delay ([)">◀</button>
           <input type="range" id="kin-slider" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Delay">
-          <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button></div>
+          <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button>
+          <label title="Morph: steps and Play blend from one delay to the next (the density and the level interpolated between the two maps); the slider then also stops between delays"><input type="checkbox" id="kin-morph"> morph</label></div>
         <div class="row"><span id="kin-current" style="flex:1"></span>
           <label title="contour of the series, run and decomposition maps">level ± <input id="kin-level" type="number" step="any" min="0" style="width:56px"></label>
           <select id="kin-scale" title="what the level is measured in; switching keeps the shown contour where it is">
