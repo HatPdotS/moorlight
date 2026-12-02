@@ -1971,7 +1971,7 @@ function mixItem(mx, owner, open = false, foldable = false) {
   const [cb] = div.querySelectorAll("input");
   cb.title = "show / hide its dark and lights";
   const nm = div.querySelector(".name");
-  nm.textContent = `M${mx.id}: ${mx.name}`;
+  nm.textContent = mx.name;
   nm.title = (mx.current ? "the current mixed model: D / L on model rows and the Kinetic tab use it"
     : "click: make it the current mixed model (D / L on model rows, the Kinetic tab)") +
     ` · dark ${mx.dark_name ?? "(closed)"} + light ${mx.light_name ?? "(closed)"}` + (mx.note ? ` · ${mx.note}` : "");
@@ -3213,7 +3213,7 @@ function renderMixture() {
   $("#kin-mix-phases").disabled = !mix;
   $("#kin-mix-dark-phases").disabled = !mix?.phases;
   $("#kin-mix-off").disabled = !mix;
-  $("#kin-mix-sum").textContent = cur ? `M${cur.id} · ${(cur.lights || []).length} light${(cur.lights || []).length > 1 ? "s" : ""}, ` +
+  $("#kin-mix-sum").textContent = cur ? `${cur.name} · ${(cur.lights || []).length} light${(cur.lights || []).length > 1 ? "s" : ""}, ` +
     `α ${(cur.lights || []).map((c) => +(100 * c.alpha).toFixed(3)).join(" + ")} %` +
     (mix?.phases ? ` · ${g ? g.name : "the series"} phased with ${mix.name}${mix.updated ? ` (${mix.updated})` : ""}` : "") : "";
   $("#kin-mix-note").textContent = cur?.note || "";
@@ -3229,8 +3229,8 @@ function refGroup() {
   return gs.find((x) => String(x.id) === String(REF.group)) || gs.find((x) => x.current) || null;
 }
 function refArgs() {
-  const g = refGroup();
-  return { ...(g ? { group: String(g.id) } : {}), ...(REF.ds ? { dataset: String(REF.ds) } : {}) };
+  const g = refGroup(), d = refDataset();
+  return { ...(g ? { group: String(g.id) } : {}), ...(d ? { dataset: String(d.id) } : {}) };
 }
 function renderRefine() {
   const st = KIN.st;
@@ -3239,33 +3239,29 @@ function renderRefine() {
   const g = refGroup();
   const gsel = $("#kin-ref-group");
   if (document.activeElement !== gsel) {
-    const cur = gs.find((x) => x.current);
-    gsel.innerHTML = `<option value="">the current group${cur ? ` (${escHtml(cur.name)})` : ""}</option>` +
-      gs.map((x) => `<option value="${x.id}">${escHtml(x.name)}</option>`).join("");
-    gsel.value = gs.some((x) => String(x.id) === String(REF.group)) ? String(REF.group) : "";
+    gsel.innerHTML = gs.map((x) => `<option value="${x.id}">${escHtml(x.name)}</option>`).join("");
+    gsel.value = g ? String(g.id) : "";
   }
   const dss = g ? st.datasets.filter((d) => d.group === g.id && !d.reference && d.map != null) : [];
   const dsel = $("#kin-ref-ds");
   if (document.activeElement !== dsel) {
-    dsel.innerHTML = `<option value="">at the group's pointer</option>` +
-      dss.map((d) => `<option value="${d.id}">${escHtml(d.name)}${d.delay_text ? ` · ${escHtml(d.delay_text)}` : ""}</option>`).join("");
-    dsel.value = dss.some((d) => String(d.id) === String(REF.ds)) ? String(REF.ds) : "";
+    dsel.innerHTML = dss.map((d) => `<option value="${d.id}">${escHtml(d.name)}${d.delay_text ? ` · ${escHtml(d.delay_text)}` : ""}</option>`).join("");
+    const td = refDataset();
+    dsel.value = td ? String(td.id) : "";
   }
   const cm = curMix();
   const eff = (g && (S.mixtures || []).find((x) => x.id === g.mixture)) || cm;      // the group's mixed model
   const msel = $("#kin-ref-mix");
   if (document.activeElement !== msel) {
-    msel.innerHTML = `<option value="0">the current mixed model${cm ? ` (M${cm.id}: ${escHtml(cm.name)})` : " (none)"}</option>` +
-      (S.mixtures || []).map((x) => `<option value="${x.id}">M${x.id}: ${escHtml(x.name)}</option>`).join("");
-    msel.value = String(g?.mixture ?? 0);
+    msel.innerHTML = (S.mixtures || []).map((x) => `<option value="${x.id}">${escHtml(x.name)}</option>`).join("");
+    msel.value = eff ? String(eff.id) : "";
   }
   msel.disabled = !g;
-  const dsName = dss.find((d) => String(d.id) === String(REF.ds))?.name;
-  const ptr = g?.current && st.index != null ? st.series[st.index]?.name : null;
+  const dsName = refDataset()?.name;
   const refined = eff ? [eff.frozen?.dark ? null : "dark"].concat((eff.lights || []).map((c, i) => (c.frozen ? null : `light ${i + 1}`))).filter(Boolean) : [];
   $("#kin-ref-data").textContent = !eff ? "needs a mixed model"
     : !g?.reference_name || !dss.length ? `needs the difference maps of ${g ? g.name : "a group"}`
-    : `${eff.name} against ${g.name}: ${g.reference_name} (dark) · ${dsName || ptr || "the data set at its pointer"} (light) · ` +
+    : `${eff.name} against ${g.name}: ${g.reference_name} (dark) · ${dsName || "?"} (light) · ` +
       `${refined.join(" + ") || "nothing"} refined (❄ freezes)`;
   document.querySelectorAll("#kin-ref-space button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.space === REF.space)));
   const real = REF.space === "real";

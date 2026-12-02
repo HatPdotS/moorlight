@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Mixed models are shown by their name (no "M1:"); Refine's group, data set and mixed model pickers list the real
+  items with the current one selected (no "the current …" / "at the pointer" entries).
 - Kinetic tab: the Mixed model section shows the current mixed model (no group picker); a group's mixed model is
   chosen in Refine (*mixed*).
 - Models: double-click a model's or a mixed model's name to rename it (a model name already taken is refused); ⧉
