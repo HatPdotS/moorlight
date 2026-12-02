@@ -260,8 +260,9 @@
           <button id="kin-rm-dcalc" title="Δcalc: the mixed model's calculated difference |F_mix| − |F_dark|, with the observed one's weight and phases">Δcalc</button>
           <button id="kin-rm-res" title="residual: Δobs − Δcalc, what the mixed model does not explain">Residual</button>
           <button id="kin-rm-fcalc" title="Fcalc: F_mix scaled to the data, with its phases (a density map)">Fcalc</button></div>
-        <div class="row"><button id="kin-extrap" title="extrapolated light-state maps of that data set (TorchRef): shrunk (FWT, shown), phased and scalar, each 2Fext − Fc, at the light's fraction α">Extrapolated</button>
-          <select id="kin-ext-light" style="flex:1" aria-label="Light to extrapolate to" title="the light (its model and α) the extrapolation is to"></select></div>
+        <div class="row"><button id="kin-extrap" title="extrapolated light-state maps of that data set (TorchRef): shrunk (FWT, shown), phased and scalar, each 2Fext − Fc, at the light's fraction α (two states: the dark and this light)">Extrapolated</button>
+          <button id="kin-component" title="the component map of this light: the light data with the dark (observed, so the dark model's errors cancel) and the other lights (their Fcalc) taken out, divided by its fraction; and component − model">Component</button>
+          <select id="kin-ext-light" style="flex:1" aria-label="Light of the mixed model" title="the light (its model and α) the extrapolated or component map is of"></select></div>
         <div id="kin-ref-maps"></div>
         <div id="kin-ext-msg" class="hint"></div>
         </details>

@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- **Component maps** (Refine: Component, `kinetic_component_map`): one light of a mixed model on its own, the light
+  data with the observed dark and the other lights' Fcalc taken out, divided by its fraction (TorchRef's scaled data,
+  ModelCollection and CollectionScaler); and component − model. With one light it equals TorchRef's FEXT_PHASED.
 - Kinetic tab: the Mixed model section lists every mixed model (as Models does, foldable, the current one
   highlighted); a duplicate is listed right after its source and numbered on from it ("x (3)", not "x (2) (2)").
 - Fold arrows (▸ / ▾) are larger, with a 22 px target and a hover highlight, and defined once (`.fold-btn` and

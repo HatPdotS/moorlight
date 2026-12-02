@@ -3286,7 +3286,8 @@ function renderRefine() {
   }
   el.disabled = (eff?.lights || []).length < 2;
   $("#kin-extrap").disabled = !eff || !dss.length || !!st.extrap?.running;
-  $("#kin-ext-msg").textContent = st.extrap?.message || "";
+  $("#kin-component").disabled = !eff || !dss.length || !!st.component?.running;
+  $("#kin-ext-msg").textContent = [st.extrap?.message, st.component?.message].filter(Boolean).join(" · ");
   $("#kin-ref-sum").textContent = r ? (running ? `running ${r.block || 0}/${r.blocks || "?"}` : pending ? "to accept or reject" : "") : "";
   $("#kin-ref-msg").textContent = r?.message || "";
   renderRefineMaps();
@@ -3307,7 +3308,7 @@ function renderRefineMaps() {
   box.innerHTML = "";
   const d = refDataset();
   if (!d) return;
-  const order = { series: 0, dcalc: 1, residual: 2, fcalc: 3, extrap: 4 };
+  const order = { series: 0, dcalc: 1, residual: 2, fcalc: 3, component: 4, extrap: 5 };
   const rows = [...S.maps.entries()].filter(([id, m]) => id === d.map || m.info.target_ds === d.id)
     .sort((a, b) => (order[a[1].info.refmap || a[1].info.kin] ?? 9) - (order[b[1].info.refmap || b[1].info.kin] ?? 9));
   for (const [id, m] of rows) box.appendChild(mapItem(id, m, "ref"));
@@ -3922,6 +3923,8 @@ $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
 document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
 $("#kin-ref-subset").onchange = () => renderRefine();
 $("#kin-ref-sub-on").onchange = () => renderRefine();
+$("#kin-component").onclick = () => mixCmd("kinetic_component_map", { ...refDsArgs(), ...($("#kin-ext-light").value ? { light: +$("#kin-ext-light").value } : {}) },
+  "Component map (TorchRef: scaling the data and the mixed model)…");
 $("#kin-extrap").onclick = () => mixCmd("kinetic_extrapolate", { ...refDsArgs(), ...($("#kin-ext-light").value ? { light: +$("#kin-ext-light").value } : {}) },
   "Extrapolating (TorchRef: scaling the dark and light data and models)…");
 $("#kin-ref-group").onchange = (e) => { REF.group = e.target.value; REF.ds = ""; saveRef(); renderRefine(); };

@@ -254,6 +254,93 @@ def write_extrapolated(dark_mol, light_mol, alpha, dark_data, light_data, cifs, 
                 pass
 
 
+COMPONENT_PHASES = {"FCOMP": "PHCOMP", "DFCOMP": "PHDFCOMP", "FC_K": "PHC_K"}
+
+
+def write_component_maps(dark_mol, lights, k, dark_data, light_data, cifs, out, d_min=None):
+    """The map of one light state of a mixed model on its own (TorchRef's pieces: the jointly scaled data sets, the
+    ModelCollection of the dark and the lights at fractions (1 - sum alpha, alpha_1, ...), the CollectionScaler):
+
+        F_k = (|Fo_light| e^{i phi_mix} - w_dark |Fo_dark| e^{i phi_dark} - sum_{i != k} w_i Fc_i) / w_k
+
+    with phi_mix, phi_dark the phases of the scaled mixed and dark models and Fc_i each other light scaled alone
+    (forward_mixed(F_i, e_i); the scaled components add up to the scaled mixture). The observed dark stands for the
+    dark state, so the dark model's own errors cancel; for one light this is TorchRef's phase-aware extrapolation.
+    Writes FCOMP / PHCOMP (F_k), DFCOMP / PHDFCOMP (F_k - Fc_k: where the light's model and its data disagree) and
+    FC_K / PHC_K (Fc_k). lights: [(molecule, alpha)]; k: index of the light (0-based)."""
+    import torch
+    from torchref.cli._common import load_model
+    from torchref.cli.collection_difference_refine import setup_dataset_collection, setup_scaler
+    from torchref.model.model_collection import ModelCollection
+
+    tmp = []
+    try:
+        for m in [dark_mol] + [m for m, _ in lights]:
+            fd, p = tempfile.mkstemp(suffix=".pdb", prefix="moorlight_comp_")
+            os.close(fd)
+            m.write(p)
+            tmp.append(p)
+        alphas = [float(a) for _, a in lights]
+        with recip._lock, recip._torchref_default_device(torch.device("cpu")), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            dc = setup_dataset_collection(dark_data[0], light_data[0], d_min, "cpu",
+                                          column_names_dark=recip.column_names(*dark_data),
+                                          column_names_light=recip.column_names(*light_data))
+            res = d_min or min(dc["dark"].d_min, dc["light"].d_min)
+            mc = ModelCollection([load_model(p, max_res=res, device="cpu", cif=list(cifs) or None) for p in tmp],
+                                 dark_key="dark")
+            mc.add_dark()
+            mc.add_timepoint("light", fractions=[1.0 - sum(alphas)] + alphas)
+            scaler = setup_scaler(dc, mc, "cpu")
+            data_dark, data_light = dc["dark"], dc["light"]
+            hkl_all = data_dark.hkl
+            fo_d, _ = data_dark.get_corrected_data()
+            fo_l, _ = data_light.get_corrected_data()
+            mask = data_dark.masks().to(torch.bool) & data_light.masks().to(torch.bool)
+            with torch.no_grad():
+                w = mc["light"].fractions.detach()
+                n = len(mc.base_models)
+
+                def alone(i):
+                    e = torch.zeros(n, dtype=w.dtype)
+                    e[i] = 1.0
+                    return scaler.forward_mixed(mc.base_models[i](hkl_all), e)[mask]
+
+                f_dark = scaler.forward_mixed(mc.dark_model(hkl_all), mc.dark_model.fractions)[mask]
+                f_mix = scaler.forward_mixed(mc["light"](hkl_all), w)[mask]
+                obs_l = fo_l[mask] * torch.exp(1j * torch.angle(f_mix))
+                obs_d = fo_d[mask] * torch.exp(1j * torch.angle(f_dark))
+                others = sum((w[i + 1] * alone(i + 1) for i in range(len(lights)) if i != k),
+                             torch.zeros_like(obs_l))
+                fc_k = alone(k + 1)
+                f_k = (obs_l - w[0] * obs_d - others) / w[k + 1]
+            hkl = hkl_all[mask].cpu().numpy()
+            cols = {"FCOMP": f_k, "DFCOMP": f_k - fc_k, "FC_K": fc_k}
+        src = gemmi.read_mtz_file(light_data[0])             # cell and space group of the light data
+        mtz = gemmi.Mtz(with_base=True)
+        mtz.spacegroup = src.spacegroup
+        mtz.set_cell_for_all(src.cell)
+        mtz.add_dataset("component")
+        data = [hkl.astype(np.float32)]
+        for label, v in cols.items():
+            v = v.cpu().numpy()
+            mtz.add_column(label, "F")
+            mtz.add_column(COMPONENT_PHASES[label], "P")
+            data += [np.abs(v)[:, None].astype(np.float32), np.degrees(np.angle(v))[:, None].astype(np.float32)]
+        mtz.set_data(np.hstack(data))
+        mtz.update_reso()
+        part = out + ".part"
+        mtz.write_to_file(part)
+        os.replace(part, out)
+        return {"reflections": int(len(hkl)), "fractions": [float(x) for x in w]}
+    finally:
+        for p in tmp:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 class DiffRefineMixin:
     """Kinetic tab, Refine: the current group's mixed model against the group's data."""
 
@@ -581,6 +668,97 @@ class DiffRefineMixin:
             self.say("kinetic: " + st["message"])
 
         th = threading.Thread(target=work, daemon=True, name="kinetic-extrapolate")
+        th.start()
+        if wait:
+            self.lock.release()
+            try:
+                th.join()
+            finally:
+                self.lock.acquire()
+        return dict(st)
+
+    @command("Kinetic: the component map of one light of a mixed model against one of a group's data sets: the light "
+             "data with the dark (observed, on the dark model's phases, so the dark model's own errors cancel) and the "
+             "other lights (their scaled Fcalc) taken out, divided by the light's fraction: F_k = (|Fo_light| "
+             "e^{i phi_mix} - w_dark |Fo_dark| e^{i phi_dark} - sum_{i != k} w_i Fc_i) / w_k (TorchRef: the jointly "
+             "scaled data sets, the ModelCollection, the CollectionScaler). Two maps: the component map (F_k, shown) "
+             "and the component difference (F_k - Fc_k: where that light's model and the data disagree). group / "
+             "dataset / mixture as kinetic_refine; light: which light (model id, default the first). In the "
+             "background; cached.",
+             {"group": ("string", "id or name (default: the current group)"),
+              "dataset": ("string", "data set of that group (default: the one at its pointer)"),
+              "mixture": ("string", "mixed model (default: the group's)"),
+              "light": ("integer", "model id of the light (default: the mixed model's first)"),
+              "wait": ("boolean", "return when done")})
+    def kinetic_component_map(self, group=None, dataset=None, mixture=None, light=None, wait=False):
+        import hashlib
+        import json
+
+        from .kinetic import _digest
+        from .maps import XMap
+
+        g, mx, ref, d, x = self._refine_target(group, dataset, mixture)
+        comp = self._light_of(mx, light)
+        k = mx["lights"].index(comp)
+        dark = self.molecules[mx["dark"]]
+        lights = [(self.molecules[c["mol"]], c["alpha"]) for c in mx["lights"]]
+        lm = lights[k][0]
+        old = self.kin.get("component")
+        if old and old.get("running"):
+            raise ValueError("a component map is being made")
+        st = self.kin["component"] = {"running": True, "message": f"component map of {lm.name} in {d['name']}…"}
+        self.push_kinetic()
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic", "component")
+        os.makedirs(cache, exist_ok=True)
+
+        def work():
+            t0 = time.time()
+            try:
+                files = []
+                for m in [dark] + [m for m, _ in lights]:
+                    p = os.path.join(cache, f"model_{m.id}.pdb")
+                    m.write(p)
+                    files.append(p)
+                key = hashlib.sha1(json.dumps({"models": [_digest(f) for f in files], "alphas": [round(a, 6) for _, a in lights],
+                                               "k": k, "dark": _digest(ref["path"]), "dark_cols": ref["columns"],
+                                               "light": _digest(d["path"]), "light_cols": d["columns"],
+                                               "d_min": self.kin["d_min"],
+                                               "cif": [_digest(c) for c in self.cif_paths if os.path.exists(c)]},
+                                              sort_keys=True).encode()).hexdigest()[:16]
+                out = os.path.join(cache, f"component_{key}.mtz")
+                cached = os.path.exists(out)
+                if not cached:
+                    write_component_maps(dark, lights, k, (ref["path"], ref["columns"]), (d["path"], d["columns"]),
+                                         list(self.cif_paths), out, d_min=self.kin["d_min"])
+                mtz = gemmi.read_mtz_file(out)
+                alpha_txt = " + ".join(f"{100 * a:.3g}" for _, a in lights)
+                made = []
+                with self.lock:
+                    for kind, f, kmap, label in (("map", "FCOMP", "2fofc", "component"),
+                                                 ("diff", "DFCOMP", "diff", "component − model")):
+                        name = f"{label} · {lm.name} · {d['name']} · {mx['name']} ({alpha_txt} %)"
+                        xm = XMap.from_mtz(mtz, f, COMPONENT_PHASES[f], kmap, name, os.path.basename(out), self.sample_rate)
+                        xm.path = out
+                        xm.kin_comp = (d["id"], lm.id, kind)
+                        xm.target_ds = d["id"]
+                        if kmap == "diff":
+                            xm.level_sigma = 3.0         # a new one; one made again keeps the level it had
+                        for o in [o for o in self.maps.values() if getattr(o, "kin_comp", None) == xm.kin_comp]:
+                            xm.radius, xm.level_sigma = o.radius, o.level_sigma
+                            self._replace_map(o, xm)
+                        xm.visible = kind == "map"
+                        self.maps[xm.id] = xm
+                        made.append(f"[{xm.id}] {label}")
+                self.push_maps()
+                st["message"] = (f"component maps of {lm.name} in {d['name']} ({mx['name']}): {', '.join(made)}"
+                                 f" ({'from the cache' if cached else f'{time.time() - t0:.0f} s'}; the component map shown)")
+            except Exception as e:
+                st["message"] = f"component map failed: {type(e).__name__}: {e}"
+            st["running"] = False
+            self.push_kinetic()
+            self.say("kinetic: " + st["message"])
+
+        th = threading.Thread(target=work, daemon=True, name="kinetic-component")
         th.start()
         if wait:
             self.lock.release()

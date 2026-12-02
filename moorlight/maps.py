@@ -335,6 +335,7 @@ class XMap:
                    else "combo" if getattr(self, "kin_combo", False)
                    else "extrap" if getattr(self, "kin_extrap", None) is not None
                    else "refmap" if getattr(self, "kin_refmap", None)
+                   else "component" if getattr(self, "kin_comp", None)
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 

@@ -244,7 +244,12 @@ traces of a site against delay, and a view of a kinetic refinement run.
   *shrunk* (FWT: the extrapolated amplitudes shrunk toward Fo_dark by each reflection's signal fraction; shown),
   *phased* (phase-aware, unshrunk) and *scalar* ((Fo_light − (1 − α)·Fo_dark) / α), each 2Fext − Fc with its own
   scale fit, at the light's α (with several lights, choose which); cached by models and data (after a refinement
-  the button makes new ones). Only
+  the button makes new ones). **Component** is the map of one light of the mixed model on its own: F_k =
+  (|Fo_light|·e^{iφ_mix} − w_dark·|Fo_dark|·e^{iφ_dark} − Σ_{i≠k} w_i·Fc_i) / w_k, the light data with the dark
+  (observed, on the dark model's phases, so the dark model's own errors cancel) and the other lights (their Fcalc,
+  each scaled alone by the joint scaler) taken out (TorchRef's jointly scaled data, ModelCollection and
+  CollectionScaler); with one light it equals TorchRef's phase-aware extrapolation (FEXT_PHASED). With it comes
+  *component − model* (F_k − Fc_k: where that light's model and the data disagree). Only
   α × the shift is well determined: refining α with B free can run away, so hold the fractions unless something
   anchors them. Commands: `kinetic_refine` (group, dataset, mixture), `kinetic_refine_accept`, `kinetic_refine_reject`,
   `kinetic_refine_cancel`, `kinetic_view_show`, `kinetic_residual`, `kinetic_fcalc_map`, `kinetic_extrapolate`, `mixture_set freeze_dark /

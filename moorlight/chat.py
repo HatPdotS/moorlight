@@ -76,7 +76,9 @@ SYSTEM += ("Groups of data sets (Kinetic tab), as TorchRef's kinetic refinement 
            "reciprocal: TorchRef, or real; params xyz / b / occupancy, alpha, subset from the labelled atoms; frozen "
            "components stay), then kinetic_refine_accept or _reject; kinetic_view_show shows observed / calc / "
            "residual for a group and data set; kinetic_target_maps makes Δcalc / residual / Fcalc maps of a mixed "
-           "model against a data set; kinetic_extrapolate makes TorchRef's extrapolated light-state maps.\n")
+           "model against a data set; kinetic_extrapolate makes TorchRef's extrapolated light-state maps; "
+           "kinetic_component_map makes the map of one light on its own (the observed dark and the other lights "
+           "taken out).\n")
 SYSTEM += _tour_guidance()
 
 

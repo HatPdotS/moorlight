@@ -401,7 +401,7 @@ class KineticMixin:
                 "index": cur, "job": job, "trace": k["trace"], "trace_source": self._trace_source(),
                 "run": self._run_info(), "svd": self.kin["svd"], "mix": self._mix_info(),
                 "refine": {kk: v for kk, v in (k.get("refine") or {}).items() if kk != "started"} or None,
-                "extrap": k.get("extrap")}
+                "extrap": k.get("extrap"), "component": k.get("component")}
 
     def push_kinetic(self):
         self.broadcast({"type": "kinetic", "state": self.kinetic_state()})
