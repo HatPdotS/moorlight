@@ -168,8 +168,8 @@ traces of a site against delay, and a view of a kinetic refinement run.
   folds it away (▾), its tick shows or hides all its maps (half-ticked when some are shown), double-click the name to
   rename it; a data set moves to another group from its details. *New group*
   makes one (Add data… fills the current group), `kinetic_add_data group=` adds straight into one. With several groups
-  the maps' names carry the group. Each group uses a mixed model (the current one, or its own: *for group* in the
-  mixed model section) with its own phases and view. A session file keeps the groups with TorchRef's layout
+  the maps' names carry the group. Each group uses a mixed model (the current one, or its own: *mixed* in the Refine
+  section) with its own phases and view. A session file keeps the groups with TorchRef's layout
   (`kinetic.groups`, reference first); a run's `history.json` groups can be pasted in as they are.
 - **Map combinations** (`map_combine`): a new map Σ wᵢ·mapᵢ, e.g. the 45 ps difference minus the 3.5 ps one
   (`terms [[45 ps map, 1], [3.5 ps map, -1]]`). Maps with Fourier coefficients are combined on them (each with its own

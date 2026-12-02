@@ -232,7 +232,6 @@
         </details>
         <details class="decomp kin-block" data-key="mixture" open>
           <summary>Mixed model <span class="hint" id="kin-mix-sum"></span></summary>
-        <div class="row"><label style="width:62px" title="the mixed model the current group's phases and calc / residual views come from">for group</label><select id="kin-mix-for" style="flex:1" aria-label="Mixed model of the current group"></select></div>
         <div id="kin-mix-models" title="the group's mixed model (as in Models): its dark state (by default the phase model, from which the difference maps' F_dark was computed) and its lights, each with its own fraction α (difference refinement moves them, with the dark as reference); D and L on any model's row set the dark and add a light"></div>
         <div class="row"><button id="kin-mix-new" title="a new mixed model, or a further light: a copy of the dark with its own fraction">New mixed model</button>
           <button id="kin-mix-phases" title="re-phase the difference maps with the mixed model: the observed amplitudes stay, the phases become those of F_dark + Σ αᵢ·(F_lightᵢ − F_dark) with the current coordinates">Update phases</button>

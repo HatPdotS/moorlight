@@ -2053,8 +2053,7 @@ function renderKinMixModels() {
   const box = $("#kin-mix-models");
   if (!box) return;
   box.innerHTML = "";
-  const own = KIN.st?.mix?.own ? (S.mixtures || []).find((x) => x.id === KIN.st.mix.id) : null;
-  const mx = own || curMix();     // the current group's mixed model
+  const mx = curMix();            // the current mixed model
   if (mx) { box.appendChild(mixItem(mx, "kin", true)); return; }
   box.innerHTML = `<div class="hint">No mixed model: New mixed model (the dark state, else the phase model, and a copy of it as the light), or L on a model's row</div>`;
 }
@@ -3208,24 +3207,16 @@ function renderMixture() {
     gs.value = g ? String(g.id) : "";
   }
   gs.disabled = !(st.groups || []).length;
-  const mf = $("#kin-mix-for");
-  if (document.activeElement !== mf) {
-    const cur = curMix();
-    mf.innerHTML = `<option value="0">the current mixed model${cur ? ` (M${cur.id}: ${escHtml(cur.name)})` : " (none)"}</option>` +
-      (S.mixtures || []).map((x) => `<option value="${x.id}">M${x.id}: ${escHtml(x.name)}</option>`).join("");
-    mf.value = String(g?.mixture ?? 0);
-  }
-  mf.disabled = !g;
   renderKinMixModels();
-  $("#kin-mix-new").textContent = mix ? "New light copy" : "New mixed model";
+  const cur = curMix();          // this section shows the current mixed model (Refine picks one per group)
+  $("#kin-mix-new").textContent = cur ? "New light copy" : "New mixed model";
   $("#kin-mix-phases").disabled = !mix;
   $("#kin-mix-dark-phases").disabled = !mix?.phases;
   $("#kin-mix-off").disabled = !mix;
-  const view = mix?.view || "observed";
-  $("#kin-mix-sum").textContent = mix ? `M${mix.id} · ${(mix.lights || []).length} light${(mix.lights || []).length > 1 ? "s" : ""}, ` +
-    `α ${(mix.lights || []).map((c) => +(100 * c.alpha).toFixed(3)).join(" + ")} % · phases: ` +
-    (mix.phases ? `mixed model${mix.updated ? ` (${mix.updated})` : ""}` : "phase model") + (view !== "observed" ? ` · ${view}` : "") : "";
-  $("#kin-mix-note").textContent = mix?.note || "";
+  $("#kin-mix-sum").textContent = cur ? `M${cur.id} · ${(cur.lights || []).length} light${(cur.lights || []).length > 1 ? "s" : ""}, ` +
+    `α ${(cur.lights || []).map((c) => +(100 * c.alpha).toFixed(3)).join(" + ")} %` +
+    (mix?.phases ? ` · ${g ? g.name : "the series"} phased with ${mix.name}${mix.updated ? ` (${mix.updated})` : ""}` : "") : "";
+  $("#kin-mix-note").textContent = cur?.note || "";
 }
 // Refine: a mixed model against a group's data (its reference and one of its data sets); group, data set and mixed
 // model are chosen here (defaults: the current group, the data set at its pointer, the group's mixed model). The
@@ -3930,7 +3921,6 @@ $("#kin-run-next").onclick = () => cmd("kinetic_run_show", { step: 1 }).catch(()
 document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListener("click", () => cmd("kinetic_run_show", { view: b.dataset.view }).catch(() => {})));
 $("#kin-mix-new").onclick = () => curMix() ? mixCmd("mixture_set", { new_light: true }) : mixCmd("mixture_new", {});
 $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
-$("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.target.value });
 document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
 $("#kin-ref-subset").onchange = () => renderRefine();
 $("#kin-ref-sub-on").onchange = () => renderRefine();

@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic tab: the Mixed model section shows the current mixed model (no group picker); a group's mixed model is
+  chosen in Refine (*mixed*).
 - Models: double-click a model's or a mixed model's name to rename it (a model name already taken is refused); ⧉
   duplicates a mixed model sharing its models (`mixture_duplicate`). Fixes: a mixed model's second and further lights
   were listed again at the top of Models, and its tick showed / hid only the first light.
