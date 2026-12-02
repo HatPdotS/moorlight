@@ -33,7 +33,7 @@ ATOM_SPEC = ("atom spec: 'A/85 CA', 'A/85 LYS CA:B' (altloc B), '2#A/85 SG' (mol
              "or {chain, resseq, atom, altloc, mol}")
 MAPS = {"maps": ("array", "map ids (default: the visible maps)")}
 UI_FILE = os.path.expanduser("~/.moorlight/ui.json")      # viewer preferences of this user (all data, all viewers)
-DEFAULT_QUICK_TOOLS = ["refine_triple", "refine_zone", "rotamers", "flip", "btn-water"]
+DEFAULT_QUICK_TOOLS = ["refine_triple", "refine_zone", "rotamers", "flip", "btn-water", "btn-clear-labels"]
 RIBBON_TABS = ("file", "build", "refine", "figure", "kinetic")
 
 
