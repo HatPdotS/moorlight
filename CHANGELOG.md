@@ -2,6 +2,11 @@
 
 ## 0.4.0 (unreleased)
 
+- **SVD tab:** singular value decomposition of the delay series or a kinetic run's observed or residual maps (whole
+  cell, or near the labelled atoms), in noise units, against a simulated-noise reference with the shared dark's error;
+  singular values, time courses and component maps in noise SD. *Hide all* next to the Maps heading (`hide_maps`).
+  Unticked data sets leave the series, traces and SVD. Component maps have the Maps list's controls; the Kinetic tab's
+  maps start hidden.
 - **Kinetic tab** for data along a delay axis: MTZs with observed data become data sets with delays (one by one, a
   folder by pattern, delays from names, a CSV or typed), one of them the reference. *Difference maps* runs TorchRef's
   difference-map pipeline (as `torchref.difference-map`, no light model) for each against the reference, in the

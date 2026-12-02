@@ -106,6 +106,7 @@
           <button id="btn-kin-run" data-q="btn-kin-run" data-label="Open run" title="Open a kinetic refinement run: species models, scheme, populations, observed / model / residual maps per data set">Open run…</button>
         </div><div class="rg-cap">Kinetic run</div></div>
         <div class="rgroup"><div class="rg-btns">
+          <button id="btn-kin-svd" data-q="btn-kin-svd" data-label="SVD" title="Singular value decomposition of the delay series or of a kinetic run's maps">SVD</button>
           <button id="btn-kin-panel" data-q="btn-kin-panel" data-label="Kinetic panel" title="Show the Kinetic panel (data sets, options, series, trace)">Panel</button>
         </div><div class="rg-cap">Show</div></div>
       </div>
@@ -129,6 +130,7 @@
         <button data-tab="display" class="active">Display</button>
         <button data-tab="analysis">Peaks</button>
         <button data-tab="kinetic">Kinetic</button>
+        <button data-tab="svd">SVD</button>
         <button data-tab="chat">Claude</button>
       </div>
       <div id="tab-display" class="tab">
@@ -151,7 +153,8 @@
           <input id="zone-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="radius (Å)"> Å
           <button id="btn-zone-clear" title="Draw all residues again">Show all</button>
           <button id="btn-hbonds" title="Draw the hydrogen bonds (N/O within 3.3 Å) of the residues of the clicked atoms">H-bonds</button></div>
-        <h3>Maps <span class="hint">scroll wheel: the only map shown, else the ● map</span></h3>
+        <h3 class="h3-row">Maps <span class="hint">scroll wheel: the only map shown, else the ● map</span>
+          <button id="btn-maps-hide" title="Hide every map (they stay loaded)">Hide all</button></h3>
         <div id="map-list"></div>
         <div class="row seg" id="style-row"><span class="hint" style="width:62px">maps as</span>
           <button type="button" data-style="mesh" aria-pressed="true">Mesh</button>
@@ -228,6 +231,26 @@
         <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
         <div id="kin-plot"></div>
         <div id="kin-fitres" class="hint"></div>
+      </div>
+      <div id="tab-svd" class="tab hidden">
+        <h3>SVD <span class="hint">difference maps, each in its own noise units</span></h3>
+        <div class="row"><label style="width:62px">maps</label><select id="svd-source" style="flex:1">
+          <option value="series">the delay series</option>
+          <option value="run_observed">kinetic run: observed</option>
+          <option value="run_residual">kinetic run: residual (observed − model)</option></select></div>
+        <div class="row" id="svd-exp-row"><label style="width:62px">experiment</label><select id="svd-exp" style="flex:1"></select></div>
+        <div class="row"><label style="width:62px">delays</label><input id="svd-tmin" placeholder="from (all)" style="width:84px" spellcheck="false">
+          to <input id="svd-tmax" placeholder="to (all)" style="width:84px" spellcheck="false"></div>
+        <div class="row"><label title="only the density near the atoms you labelled by clicking (whole cell otherwise)"><input type="checkbox" id="svd-region"> only around the labelled atoms</label>
+          r <input id="svd-radius" type="number" value="2" step="0.5" min="0.5" style="width:48px"> Å</div>
+        <div class="row"><button id="svd-run">Run SVD</button><span id="svd-msg" class="hint" style="flex:1"></span></div>
+        <div id="svd-sum" class="hint"></div>
+        <h3 class="svd-out hidden">Singular values</h3>
+        <div id="svd-scree"></div>
+        <h3 class="svd-out hidden">Time courses <span class="hint">projection of each map on a component</span></h3>
+        <div id="svd-courses"></div>
+        <h3 class="svd-out hidden">Components</h3>
+        <div id="svd-comps"></div>
       </div>
       <div id="tab-chat" class="tab hidden">
         <div id="chat-log"></div>

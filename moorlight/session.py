@@ -1137,7 +1137,7 @@ class Session(KineticMixin):
                 e["active"] = True
             out["models"].append(e)
         for x in self.maps.values():
-            if not getattr(x, "path", None) or x.series or getattr(x, "kin_run", False):   # Kinetic tab: its data sets and run are saved instead
+            if not getattr(x, "path", None) or x.series or getattr(x, "kin_run", False) or getattr(x, "kin_svd", None):   # Kinetic tab: its data sets and run are saved instead
                 continue
             e = {"path": rel(x.path), "name": x.name, "kind": x.kind, "visible": bool(x.visible),
                  "level_sigma": round(float(x.level_sigma), 6), "radius": x.radius, "color": x.color}
@@ -1449,6 +1449,15 @@ class Session(KineticMixin):
         self.push_maps()
         self.push_rsr_settings()
         return "ok"
+
+    @command("Hide every map, or the given ones (they stay loaded; show them again from the map list).",
+             {"maps": ("array", "map ids (default: all)")}, view_only=True)
+    def hide_maps(self, maps=None):
+        xs = list(self.maps.values()) if not maps else [self.maps[int(i)] for i in maps]
+        for x in xs:
+            x.visible = False
+        self.push_maps()
+        return [x.id for x in xs]
 
     @command("Rename a molecule (the name shown in the panel, state and results).",
              {"mol": ("integer", "molecule id"), "name": ("string", "new name")}, view_only=True)

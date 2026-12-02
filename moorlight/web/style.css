@@ -242,3 +242,10 @@ body.preview #labels { display: none; }
 #kin-pop svg { display: block; margin: 4px 0 0; }
 #kin-run-sum, #kin-run-cur { white-space: pre-wrap; font-variant-numeric: tabular-nums; margin: 2px 0; }
 #kin-run-view button[aria-pressed="true"] { background: #4a3f12; border-color: var(--accent); color: #fff; }
+h3.h3-row { display: flex; align-items: center; gap: 6px; }
+h3.h3-row .hint { flex: 1; }
+h3.h3-row button { text-transform: none; letter-spacing: 0; font-size: 11px; padding: 1px 7px; }
+#svd-sum { white-space: pre-wrap; margin: 4px 0; }
+#svd-scree svg, #svd-courses svg { display: block; margin: 4px 0 0; }
+#svd-comps .item .name { white-space: normal; font-variant-numeric: tabular-nums; }
+#svd-comps .svd-comp { margin: 8px 0 1px; font-variant-numeric: tabular-nums; }

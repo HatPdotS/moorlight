@@ -284,17 +284,19 @@ def inverse_variance_weights(sig):
     return normalise_mean_one(_inverse_variance(torch.as_tensor(np.asarray(sig, dtype=np.float64)))).numpy()
 
 
-def write_run_mtz(path, cell, sg, hkl, obs, mod, sig, phi):
-    """Map coefficients of one data set of a kinetic run: observed, model and residual differences, their sigma,
-    TorchRef's inverse-variance weight, and the dark model's phases."""
+def write_run_mtz(path, cell, sg, hkl, obs, mod, sig_light, sig_dark, phi):
+    """Map coefficients of one data set of a kinetic run: observed, model and residual differences, their sigma (and
+    the light and dark sigmas it is made of), TorchRef's inverse-variance weight, and the dark model's phases."""
+    sig = np.sqrt(sig_light ** 2 + sig_dark ** 2)
     mtz = gemmi.Mtz(with_base=True)
     mtz.spacegroup = sg
     mtz.set_cell_for_all(cell)
     mtz.add_dataset("kinetic run")
-    for label, typ in (("dF_obs", "F"), ("dF_model", "F"), ("dF_resid", "F"), ("SIGdF", "Q"), ("W_InVa", "W"),
-                       ("PHI", "P")):
+    for label, typ in (("dF_obs", "F"), ("dF_model", "F"), ("dF_resid", "F"), ("SIGdF", "Q"), ("SIG_light", "Q"),
+                       ("SIG_dark", "Q"), ("W_InVa", "W"), ("PHI", "P")):
         mtz.add_column(label, typ)
-    data = np.column_stack([hkl.astype(np.float32), obs, mod, obs - mod, sig, inverse_variance_weights(sig), phi])
+    data = np.column_stack([hkl.astype(np.float32), obs, mod, obs - mod, sig, sig_light, sig_dark,
+                            inverse_variance_weights(sig), phi])
     mtz.set_data(data.astype(np.float32))
     mtz.update_reso()
     tmp = path + ".part"
@@ -320,7 +322,8 @@ class KineticMixin:
     def _kinetic_init(self):
         self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
                     "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
-                    "job": None, "trace": None, "trace_source": None, "run": None}
+                    "job": None, "trace": None, "trace_source": None, "run": None, "svd": None}
+        self._svd = None
         self._kin_thread = None
 
     # ---------------------------------------------------------------- state
@@ -338,7 +341,7 @@ class KineticMixin:
                             "label": fmt_delay(self.kin["datasets"][x.kin_ds]["delay"]),
                             "name": self.kin["datasets"][x.kin_ds]["name"], "noise": x.noise} for x in series],
                 "index": cur, "job": job, "trace": k["trace"], "trace_source": self._trace_source(),
-                "run": self._run_info()}
+                "run": self._run_info(), "svd": self.kin["svd"]}
 
     def push_kinetic(self):
         self.broadcast({"type": "kinetic", "state": self.kinetic_state()})
@@ -367,7 +370,8 @@ class KineticMixin:
         raise ValueError(f"no data set {spec!r} (data sets: {', '.join(d['name'] for d in self._datasets()) or 'none'})")
 
     def _series(self):
-        xs = [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]]
+        xs = [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]
+              and self.kin["datasets"][x.kin_ds]["use"]]             # unticked data sets leave series, traces and SVD
         order = {d["id"]: i for i, d in enumerate(self._datasets())}
         return sorted(xs, key=lambda x: order[x.kin_ds])
 
@@ -492,6 +496,10 @@ class KineticMixin:
             d["delay"] = parse_delay(delay)
         if use is not None:
             d["use"] = bool(use)
+            if not d["use"]:
+                for x in self.maps.values():
+                    if getattr(x, "kin_ds", None) == d["id"]:
+                        x.visible = False
         if reference:
             self.kin["reference"] = d["id"]
         for x in self.maps.values():          # the series map keeps its data set's name and delay
@@ -552,10 +560,9 @@ class KineticMixin:
         if level is not None:
             k["level"] = max(0.1, float(level))
             self._apply_level()
-            run = k["run"]
-            if run and run["map"] in self.maps:
-                x = self.maps[run["map"]]
-                x.level_sigma = k["level"] * x.noise / x.rms
+            for x in self._kin_maps(svd=True):
+                if x.noise and x.rms:
+                    x.level_sigma = k["level"] * x.noise / x.rms
             self.push_maps()
         self.push_kinetic()
         return {key: k[key] for key in ("phase_model", "weight", "d_min", "solvent", "level", "radius", "fit")}
@@ -634,12 +641,8 @@ class KineticMixin:
                               f"({job['cached']} from the cache) in {took:.0f} s"
                               + (" (cancelled)" if job["cancel"] else "")
                               + (f"; failed: {'; '.join(job['failed'])}" if job["failed"] else ""))
-            with self.lock:
+            with self.lock:                      # nothing is shown until a delay is picked
                 self._apply_level()
-                series = self._series()
-                if series and not any(x.visible for x in series):
-                    self.kin["index"] = 0
-                    self._show_index(series, 0)
                 self.push_maps()
             self.push_kinetic()
             self.say("kinetic: " + job["message"])
@@ -691,6 +694,16 @@ class KineticMixin:
             x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
             self.push_maps()
 
+    def _kin_maps(self, svd=False):
+        """The Kinetic tab's difference maps: the series and the run's map (one of them shown at a time), and with svd
+        the SVD component maps (shown and hidden like any other map)."""
+        return [x for x in self.maps.values() if getattr(x, "kin_ds", None) is not None or getattr(x, "kin_run", False)
+                or (svd and getattr(x, "kin_svd", None) is not None)]
+
+    def _show_only(self, shown):
+        for x in self._kin_maps():
+            x.visible = x is shown
+
     def _apply_level(self):
         for x in self._series():
             if x.rms and x.noise:
@@ -714,7 +727,7 @@ class KineticMixin:
         if index is not None:
             i = int(index)
         elif step is not None:
-            i = cur + int(step)
+            i = cur + int(step) if any(x.visible for x in series) else cur
         elif delay is not None:
             t = parse_delay(delay)
             ds = [self.kin["datasets"][x.kin_ds]["delay"] for x in series]
@@ -727,9 +740,7 @@ class KineticMixin:
         self.kin["index"] = i
         self._apply_level()
         self._show_index(series, i)
-        run = self.kin["run"]
-        if run and run["map"] in self.maps:      # one difference map at a time: the series' replaces the run's
-            self.maps[run["map"]].visible = False
+        self._show_only(series[i])           # one kinetic difference map at a time
         self.push_maps()
         self.push_kinetic()
         x = series[i]
@@ -927,7 +938,8 @@ class KineticMixin:
                 xo, xr, n = ((obs[m] / sig[m]) ** 2).sum(), (((obs[m] - mod[m]) / sig[m]) ** 2).sum(), int(m.sum())
                 expl[part] = float((xo - xr) / (xo - n)) if xo > n else None
             out = os.path.join(cache, f"{k}.mtz")
-            write_run_mtz(out, cell, sg, hkl[ok], obs[ok], mod[ok], sig[ok], phases[ok])
+            write_run_mtz(out, cell, sg, hkl[ok], obs[ok], mod[ok], pred["sigma"][i][ok], pred["sigma"][j][ok],
+                          phases[ok])
             delay = next((dd["delay"] for dd in self.kin["datasets"].values() if dd["name"] == k), None)
             if delay is None:
                 delay = delays.get(k, _pair_delay(k))
@@ -942,7 +954,7 @@ class KineticMixin:
                            "tau_ps": last.get("tau_ps") or {}, "activation": last.get("activation") or {},
                            "round": last.get("label"), "models": models, "keys": rows, "index": 0,
                            "view": "observed", "weight": weight, "map": None}
-        self.kinetic_run_show(index=0)
+        self.kinetic_run_show(index=0, show=False)
         self.say(f"kinetic run {name}: {', '.join(species)} ({self.kin['run']['scheme']}), "
                  + ", ".join(f"τ {k_} {fmt_delay(v)}" for k_, v in (last.get("tau_ps") or {}).items())
                  + f"; {len(rows)} data sets")
@@ -952,8 +964,9 @@ class KineticMixin:
              "difference or the residual (observed - model), by index, step or nearest delay.",
              {"index": ("integer", "0-based, sorted by delay"), "step": ("integer", "+1 / -1"),
               "delay": ("string", "nearest to this delay"), "key": ("string", "data set name in the run"),
-              "view": ("string", "observed, model or residual")}, view_only=True)
-    def kinetic_run_show(self, index=None, step=None, delay=None, key=None, view=None):
+              "view": ("string", "observed, model or residual"),
+              "show": ("boolean", "show the map (default true; false only prepares it)")}, view_only=True)
+    def kinetic_run_show(self, index=None, step=None, delay=None, key=None, view=None, show=True):
         run = self.kin["run"]
         if not run:
             raise ValueError("no kinetic run open (kinetic_open_run)")
@@ -988,19 +1001,19 @@ class KineticMixin:
         x.noise = _rms_estimate(mtz, "SIGdF" + w)
         x.sig = "SIGdF" + w
         x.kin_run = True
-        x.visible = True
+        x.visible = bool(show)
         with self.lock:
             old = self.maps.get(run["map"]) if run["map"] is not None else None
             if old is not None:
-                x.visible, x.radius = old.visible or True, old.radius
+                x.radius = old.radius
                 self.maps.pop(old.id)
                 if self.diff_map == old.id:
                     self.diff_map = x.id
             self.maps[x.id] = x
             run["map"] = x.id
             x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
-            for sm in self._series():          # one difference map at a time: the run's replaces the series'
-                sm.visible = False
+            if show:
+                self._show_only(x)             # one kinetic difference map at a time
         self.push_maps()
         self.push_kinetic()
         return {"index": i, "of": len(rows), "key": q["key"], "delay": q["delay"], "view": run["view"], "map": x.id,
@@ -1042,6 +1055,197 @@ class KineticMixin:
                          "error": sphere_noise(mtz, "SIGdF" + w, r) / noise, "experiment": q["experiment"],
                          "run_index": run["keys"].index(q)})
         return rows
+
+    # ---------------------------------------------------------------- SVD
+    def _svd_rows(self, source, lo, hi, experiment):
+        """The maps an SVD takes: per map its MTZ, columns, delay and the dark it is against."""
+        rows = []
+        if source == "series":
+            w = None if self.kin["weight"] == "none" else self.kin["weight"]
+            for x in self._series():
+                d = self.kin["datasets"][x.kin_ds]
+                rows.append(dict(name=d["name"], delay=d["delay"], mtz=x.path, f="dF", w=w, sl="SIGFo_light",
+                                 sd="SIGFo_dark", phi="PHDELWT", dark="reference", experiment=None))
+        else:
+            run = self.kin["run"]
+            if not run:
+                raise ValueError("no kinetic run open")
+            w = None if run["weight"] == "none" else "W_InVa"
+            f = {"run_observed": "dF_obs", "run_residual": "dF_resid"}[source]
+            for q in run["keys"]:
+                if experiment and q["experiment"] != experiment:
+                    continue
+                rows.append(dict(name=q["key"], delay=q["delay"], mtz=q["mtz"], f=f, w=w, sl="SIG_light", sd="SIG_dark",
+                                 phi="PHI", dark=q["dark"], experiment=q["experiment"]))
+        rows = [r for r in rows if not ((lo is not None or hi is not None) and r["delay"] is None)
+                and not (lo is not None and r["delay"] < lo) and not (hi is not None and r["delay"] > hi)]
+        if len(rows) < 2:
+            raise ValueError(f"an SVD needs at least 2 maps; {len(rows)} in this selection")
+        return rows
+
+    @command("Kinetic: singular value decomposition of a set of difference maps: the delay series, or the open kinetic "
+             "run's observed or residual differences. Each map is divided by its noise rms (from its sigmas), so the "
+             "singular values compare with a noise reference: the same SVD of simulated noise (light and dark errors "
+             "drawn from the maps' own sigmas, one dark error shared by all maps against the same dark). Whole cell (in "
+             "reciprocal space, on the reflections every map has) or around atoms (grid values within radius Å). "
+             "Gives singular values, the time course of every component (projection of each map) and component "
+             "maps on request (kinetic_svd_map).",
+             {"source": ("string", "series, run_observed or run_residual"),
+              "atoms": ("array", "atom specs: only the density within radius Å of them (default: the whole cell)"),
+              "radius": ("number", "Å around the atoms (default 2)"),
+              "t_min": ("string", "only maps from this delay"), "t_max": ("string", "only maps up to this delay"),
+              "experiment": ("string", "run sources: only this experiment (e.g. scan)")})
+    def kinetic_svd(self, source="series", atoms=None, radius=2.0, t_min=None, t_max=None, experiment=None):
+        if source not in ("series", "run_observed", "run_residual"):
+            raise ValueError("source must be series, run_observed or run_residual")
+        rows = self._svd_rows(source, parse_delay(t_min), parse_delay(t_max), experiment)
+        mtzs = [gemmi.read_mtz_file(r["mtz"]) for r in rows]
+        keys = []
+        for m in mtzs:
+            h = np.asarray(m.make_miller_array(), dtype=np.int64)
+            keys.append(((h[:, 0] + 512) * 1024 + h[:, 1] + 512) * 1024 + h[:, 2] + 512)
+        common = keys[0]
+        for k in keys[1:]:
+            common = np.intersect1d(common, k)
+        cols = {"f": [], "w": [], "sl": [], "sd": []}
+        phi = None
+        for r, m, k in zip(rows, mtzs, keys):
+            order = np.argsort(k)
+            idx = order[np.searchsorted(k, common, sorter=order)]
+            col = lambda c: np.asarray(m.column_with_label(c), dtype=float)[idx]  # noqa: E731
+            cols["f"].append(col(r["f"]))
+            cols["w"].append(col(r["w"]) if r["w"] else np.ones(len(idx)))
+            cols["sl"].append(col(r["sl"]))
+            cols["sd"].append(col(r["sd"]))
+            if phi is None:
+                phi = col(r["phi"])
+                hkl = np.asarray(m.make_miller_array(), dtype=np.int32)[idx]
+        F, W, SL, SD = (np.array(cols[c]) for c in ("f", "w", "sl", "sd"))
+        ok = np.isfinite(F).all(0) & np.isfinite(W).all(0) & np.isfinite(SL).all(0) & np.isfinite(SD).all(0) & np.isfinite(phi)
+        F, W, SL, SD, phi, hkl = F[:, ok], W[:, ok], SL[:, ok], SD[:, ok], phi[ok], hkl[ok]
+        cell, sg = mtzs[0].cell, mtzs[0].spacegroup
+        n_p1 = len(sg.operations()) * 2
+        noise = np.sqrt(n_p1 * ((W * np.sqrt(SL ** 2 + SD ** 2)) ** 2).sum(1)) / cell.volume     # each map's noise rms
+        A = F * W / noise[:, None]                                       # maps in noise units (reciprocal space)
+        darks = sorted({r["dark"] for r in rows})
+        dark_of = np.array([darks.index(r["dark"]) for r in rows])
+        rng = np.random.default_rng(20261202)
+
+        def noise_matrix():
+            zd = rng.standard_normal((len(darks), A.shape[1]))
+            zl = rng.standard_normal(A.shape)
+            return (SL * zl - SD * zd[dark_of]) * W / noise[:, None]
+
+        region = None
+        if atoms:
+            centres = np.array([np.asarray(self.point(a), float) for a in atoms])
+            r = float(radius)
+            step = 0.3
+            g = np.arange(-r, r + 1e-9, step)
+            offs = np.stack(np.meshgrid(g, g, g, indexing="ij"), -1).reshape(-1, 3)
+            offs = offs[(offs ** 2).sum(1) <= r * r]
+            pts = np.unique(np.round((centres[:, None, :] + offs[None]).reshape(-1, 3) / step).astype(np.int64), axis=0) * step
+            region = {"atoms": [str(a) for a in atoms], "radius": r, "points": int(len(pts))}
+
+            def to_region(M):
+                out = np.empty((M.shape[0], len(pts)))
+                ph = np.exp(1j * np.deg2rad(phi))
+                for j in range(M.shape[0]):
+                    asu = gemmi.ComplexAsuData(cell, sg, hkl, (M[j] * ph).astype(np.complex64))
+                    grid = asu.transform_f_phi_to_map(sample_rate=self.sample_rate)
+                    out[j] = grid.interpolate_position_array(pts)
+                return out
+            X = to_region(A)
+            Ns = [to_region(noise_matrix()) for _ in range(2)]
+        else:
+            X = A
+            Ns = [noise_matrix() for _ in range(2)]
+        U, S, Vt = np.linalg.svd(X, full_matrices=False)
+        noise_s = np.mean([np.linalg.svd(N, compute_uv=False) for N in Ns], axis=0)
+        for k in range(U.shape[1]):                  # sign: the largest projection of each component is positive
+            if U[np.argmax(np.abs(U[:, k])), k] < 0:
+                U[:, k] *= -1
+        # the sigmas may be off by a common factor (e.g. merges whose errors are too small): the trailing half of the
+        # singular values is taken as noise and scales the reference; components count against the scaled reference
+        tail = slice(len(S) // 2, len(S))
+        scale = float(np.median(S[tail] / noise_s[tail])) if len(S) >= 4 else 1.0
+        ratio = S / (scale * noise_s)
+        # above the noise: beyond the largest ratio the noise-like tail itself reaches (at least 5 %)
+        threshold = max(1.05, float(ratio[tail].max())) if len(S) >= 4 else 1.05
+        above = 0
+        while above < len(S) and ratio[above] > threshold:
+            above += 1
+        K = min(len(S), 8)
+        for old in [x for x in self.maps.values() if getattr(x, "kin_svd", None) is not None]:
+            self.maps.pop(old.id)          # component maps of an earlier SVD do not belong to this one
+        self.push_maps()
+        self._svd = {"U": U, "A": A, "W": W, "SL": SL, "SD": SD, "noise": noise, "dark_of": dark_of, "phi": phi,
+                     "hkl": hkl, "cell": cell, "sg": sg}
+        label = {"series": "delay series", "run_observed": f"run {self.kin['run']['name'] if self.kin['run'] else ''}: observed",
+                 "run_residual": f"run {self.kin['run']['name'] if self.kin['run'] else ''}: residual"}[source]
+        self.kin["svd"] = {
+            "source": source, "label": label + (f" ({experiment})" if experiment else ""), "region": region,
+            "n_maps": len(rows), "n_points": int(X.shape[1]), "names": [r["name"] for r in rows],
+            "delays": [r["delay"] for r in rows], "experiments": [r["experiment"] for r in rows],
+            "s": S.tolist(), "noise_s": noise_s.tolist(), "noise_scale": scale, "threshold": threshold, "above": above,
+            "share": (S ** 2 / (S ** 2).sum()).tolist(),
+            "courses": (U[:, :K] * S[:K]).T.tolist(), "maps": {}}
+        self.push_kinetic()
+        self.say(f"kinetic SVD of {len(rows)} maps ({label}{', ' + str(region['points']) + ' points around ' + ', '.join(region['atoms']) if region else ', whole cell'}): "
+                 f"{above} components above the noise; singular values {', '.join(f'{v:.0f}' for v in S[:5])} "
+                 f"(noise from the sigmas {', '.join(f'{v:.0f}' for v in noise_s[:5])}, scaled by {scale:.2f} to the "
+                 f"trailing half)")
+        return self.kin["svd"]
+
+    @command("Kinetic: the map of one SVD component (1 = the strongest): the maps combined with that component's "
+             "weights over the whole cell, in noise units; its noise from the maps' sigmas (shared dark included), so "
+             "it is contoured in noise SD like the series. Shown like any other map (other maps stay as they are).",
+             {"component": ("integer", "1-based")})
+    def kinetic_svd_map(self, component=1):
+        sv = self._svd
+        if sv is None or not self.kin["svd"]:
+            raise ValueError("no SVD yet (kinetic_svd)")
+        k = int(component) - 1
+        if not 0 <= k < sv["U"].shape[1]:
+            raise ValueError(f"component must be 1 to {sv['U'].shape[1]}")
+        u = sv["U"][:, k]
+        coef = u @ sv["A"]
+        a = (u / sv["noise"])[:, None] * sv["W"]
+        var = ((a * sv["SL"]) ** 2).sum(0)
+        for dk in np.unique(sv["dark_of"]):
+            m = sv["dark_of"] == dk
+            var += ((a[m] * sv["SD"][m]).sum(0)) ** 2
+        info = self.kin["svd"]
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic", "svd")
+        os.makedirs(cache, exist_ok=True)
+        path = os.path.join(cache, f"svd_{info['source']}_c{k + 1}.mtz")
+        mtz = gemmi.Mtz(with_base=True)
+        mtz.spacegroup = sv["sg"]
+        mtz.set_cell_for_all(sv["cell"])
+        mtz.add_dataset("svd")
+        for label, typ in (("C", "F"), ("SIGC", "Q"), ("PHI", "P")):
+            mtz.add_column(label, typ)
+        mtz.set_data(np.column_stack([sv["hkl"].astype(np.float32), coef, np.sqrt(var), sv["phi"]]).astype(np.float32))
+        mtz.update_reso()
+        mtz.write_to_file(path)
+        mtz = gemmi.read_mtz_file(path)
+        name = f"SVD C{k + 1} · {info['label']}" + (" · region" if info["region"] else "")
+        x = XMap.from_mtz(mtz, "C", "PHI", "diff", name, os.path.basename(path), self.sample_rate)
+        x.path = path
+        x.noise = _rms_estimate(mtz, "SIGC")
+        x.sig = "SIGC"
+        x.kin_svd = k + 1
+        with self.lock:
+            x.visible = True
+            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            for old in [o for o in self.maps.values() if getattr(o, "kin_svd", None) == k + 1]:
+                x.radius, x.level_sigma = old.radius, old.level_sigma
+                self.maps.pop(old.id)
+            self.maps[x.id] = x
+            info["maps"] = {str(c): xm.id for xm in self.maps.values() for c in [getattr(xm, "kin_svd", None)] if c}
+        self.push_maps()
+        self.push_kinetic()
+        return {"map": x.id, "component": k + 1, "noise": x.noise, "rms": x.rms}
 
     # ---------------------------------------------------------------- manifests
     def _kinetic_from_manifest(self, k, R, errors):

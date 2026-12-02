@@ -1880,13 +1880,36 @@ function renderMapList() {
   let seriesHidden = 0;
   for (const [id, m] of S.maps) {
     const i = m.info;
+    m.uis = (m.uis || []).filter((u) => u.owner !== "list");
     if (i.series && !i.visible) { seriesHidden++; continue; }
+    box.appendChild(mapItem(id, m, "list"));
+    const o = document.createElement("option");
+    o.value = id; o.textContent = `[${id}] ${i.name}`;
+    sel.appendChild(o);
+  }
+  if (seriesHidden) {
+    const more = document.createElement("div");
+    more.className = "hint kin-more";
+    more.textContent = `+ ${seriesHidden} more maps of the delay series: Kinetic tab, [ / ] to step`;
+    more.onclick = () => showSideTab("kinetic");
+    box.appendChild(more);
+  }
+  if (prev) sel.value = prev;
+  else { const d = [...S.maps.values()].find((m) => m.info.kind === "diff" && m.info.visible); if (d) sel.value = d.info.id; }
+  renderSliceMapUI();
+}
+
+// One map's controls (visibility, scroll-wheel radio, R / Δ, level slider, blur, close), as in the Maps list; owner
+// names the panel it is shown in, so the same map can have controls in two panels that all follow its level.
+function mapItem(id, m, owner) {
+  {
+    const i = m.info;
     const wrap = document.createElement("div");
     wrap.className = "mapitem";
     const div = document.createElement("div");
     div.className = "item";
     const color = i.kind === "diff" ? "linear-gradient(90deg,#00d000 50%,#e00000 50%)" : i.color;
-    div.innerHTML = `<input type="radio" name="scroll" title="with several maps shown, the scroll wheel changes this one" ${S.scrollMap === id ? "checked" : ""}>` +
+    div.innerHTML = `<input type="radio" name="scroll-${owner}" title="with several maps shown, the scroll wheel changes this one" ${S.scrollMap === id ? "checked" : ""}>` +
       `<input type="checkbox" ${i.visible ? "checked" : ""}>` +
       `<span class="swatch" style="background:${color}"></span>` +
       `<span class="name"></span>` +
@@ -1904,8 +1927,9 @@ function renderMapList() {
     const rbtn = div.querySelector("span[title^='refinement map']");
     const dbtn = div.querySelector("span[title^='difference map']");
     if (dbtn) dbtn.onclick = () => cmd("set_refinement_options", { diff_map: id });
-    radio.onchange = () => { S.scrollMap = id; pushView(); };
-    cb.onchange = () => { i.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw(); };
+    radio.onchange = () => { S.scrollMap = id; pushView(); renderMapList(); renderSvd(); };
+    cb.onchange = () => { i.visible = cb.checked; applyMapVisibility(); m.lastCenter = null; scheduleContour(true); pushView(); redraw();
+      if (owner !== "list") renderMapList(); else renderSvd(); };
     rbtn.onclick = () => cmd("set_map", { map_id: id, refinement_map: true });
     const lvl = document.createElement("div");
     lvl.className = "lvl";
@@ -1971,24 +1995,11 @@ function renderMapList() {
     bnum.addEventListener("input", () => blurDraft.set(id, bnum.value));
     bnum.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doApply(); } });
     apply.onclick = doApply;
-    m.ui = { range, num, scale };
+    (m.uis ||= []).push({ owner, range, num, scale });
     wrap.append(div, lvl, blur, scale);
-    box.appendChild(wrap);
     updateLevelUI(m);
-    const o = document.createElement("option");
-    o.value = id; o.textContent = `[${id}] ${i.name}`;
-    sel.appendChild(o);
+    return wrap;
   }
-  if (seriesHidden) {
-    const more = document.createElement("div");
-    more.className = "hint kin-more";
-    more.textContent = `+ ${seriesHidden} more maps of the delay series: Kinetic tab, [ / ] to step`;
-    more.onclick = () => showSideTab("kinetic");
-    box.appendChild(more);
-  }
-  if (prev) sel.value = prev;
-  else { const d = [...S.maps.values()].find((m) => m.info.kind === "diff" && m.info.visible); if (d) sel.value = d.info.id; }
-  renderSliceMapUI();
 }
 
 // Levels as in shared pages: sliders on a log scale from 1σ (difference maps) or 0.3σ (density) to the map's largest
@@ -2013,12 +2024,14 @@ function posToLevel(m, p) {
 }
 const fmtLevel = (m) => `${m.info.kind === "diff" ? "±" : ""}${m.info.level_sigma.toFixed(m.info.level_sigma < 10 ? 2 : 1)}σ`;
 function updateLevelUI(m, source = null) {
-  const u = m.ui, i = m.info;
-  if (!u) return;
-  if (u.range !== source) u.range.value = String(levelToPos(m, i.level_sigma));
-  if (u.num !== source) u.num.value = i.level_sigma.toFixed(2);
-  const diff = i.kind === "diff";
-  u.scale.textContent = `map rms ${fmt3(i.rms)} · level ${diff ? "±" : ""}${fmt3(i.level_sigma * i.rms + (diff ? 0 : i.mean || 0))} (map units)`;
+  const i = m.info;
+  for (const u of m.uis || []) {
+    if (u.range !== source) u.range.value = String(levelToPos(m, i.level_sigma));
+    if (u.num !== source) u.num.value = i.level_sigma.toFixed(2);
+    const diff = i.kind === "diff";
+    u.scale.textContent = `map rms ${fmt3(i.rms)} · level ${diff ? "±" : ""}${fmt3(i.level_sigma * i.rms + (diff ? 0 : i.mean || 0))} (map units)` +
+      (i.noise ? ` · ${fmt3(i.level_sigma * i.rms / i.noise)} noise SD` : "");
+  }
 }
 function setLevel(m, v, source = null) {
   if (!(v > 0)) return;
@@ -2665,6 +2678,7 @@ function showSideTab(name) {
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   if (name === "kinetic") { renderKinPlot(); renderRun(); }
+  if (name === "svd") renderSvd();
 }
 function setKinetic(st) {
   KIN.st = st;
@@ -2740,9 +2754,12 @@ function renderKinetic() {
   if (st.index != null) sl.value = String(st.index);
   for (const id of ["#kin-prev", "#kin-next", "#kin-play", "#btn-kin-prev", "#btn-kin-next", "#btn-kin-play"]) $(id).disabled = !n;
   const cur = st.index != null ? st.series[st.index] : null;
-  $("#kin-current").textContent = cur ? `${cur.label} · ${cur.name}  (${st.index + 1}/${n})` : n ? "" : "no difference maps yet";
+  const curShown = cur && S.maps.get(cur.map)?.info.visible;
+  $("#kin-current").textContent = cur ? `${cur.label} · ${cur.name}  (${st.index + 1}/${n})${curShown ? "" : " · hidden: ◀ ▶ or the slider shows it"}`
+    : n ? "" : "no difference maps yet";
   renderKinPlot();
   renderRun();
+  renderSvd();
   renderMapList();
 }
 async function kinGo(args) {
@@ -2751,7 +2768,8 @@ async function kinGo(args) {
 async function kinStep(d) {
   const st = KIN.st;
   if (!st?.series.length) return;
-  const n = st.series.length, i = ((st.index ?? 0) + d + n) % n;
+  const shown = st.series.some((x) => S.maps.get(x.map)?.info.visible);
+  const n = st.series.length, i = shown ? ((st.index ?? 0) + d + n) % n : (st.index ?? 0);   // from nothing shown: the current delay
   await kinGo({ index: i });
 }
 async function kinPlay(on) {
@@ -2778,11 +2796,12 @@ const SPECIES_COLORS = ["#4fd0ff", "#eb6834", "#1baf7a", "#c08bff", "#e6c229"];
 // key are clickable (pick(key)). Linear or log delay axis (log leaves out delays <= 0).
 function svgPlot(box, o) {
   const W = Math.max(240, box.clientWidth || 320), H = o.height || 210, L = 44, R = 10, T = 12, B = 30;
-  const keep = (x) => !KIN.logX || x > 0;
+  const logX = o.xlog ?? KIN.logX, xfmt = o.xfmt || fmtDelay;
+  const keep = (x) => !logX || x > 0;
   const layers = o.layers.map((l) => ({ ...l, data: l.data.filter((d) => keep(d.x)) }));
   const xs = layers.flatMap((l) => l.data.map((d) => d.x));
-  if (!xs.length) { box.innerHTML = `<div class="hint">nothing to plot${KIN.logX ? " on a log axis" : ""}</div>`; return; }
-  const fx = KIN.logX ? (v) => Math.log10(v) : (v) => v;
+  if (!xs.length) { box.innerHTML = `<div class="hint">nothing to plot${logX ? " on a log axis" : ""}</div>`; return; }
+  const fx = logX ? (v) => Math.log10(v) : (v) => v;
   let x0 = Math.min(...xs.map(fx)), x1 = Math.max(...xs.map(fx));
   if (x0 === x1) { x0 -= 1; x1 += 1; }
   const pad = (x1 - x0) * 0.04; x0 -= pad; x1 += pad;
@@ -2800,14 +2819,15 @@ function svgPlot(box, o) {
   };
   let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escHtml(o.label || "plot")}">`;
   for (const v of nice(y0, y1, 4)) svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="kp-grid"/><text x="${L - 4}" y="${Y(v) + 3}" class="kp-tick" text-anchor="end">${v}</text>`;
-  const xt = KIN.logX ? nice(x0, x1, 4).filter((v) => Number.isInteger(v)).map((v) => Math.pow(10, v)) : nice(x0, x1, 4);
+  const xt = logX ? nice(x0, x1, 4).filter((v) => Number.isInteger(v)).map((v) => Math.pow(10, v))
+    : nice(x0, x1, 4).filter((v) => !o.xInt || Number.isInteger(v));
   for (const v of xt) {        // the outermost labels are anchored inside the plot so they are not cut off
     const x = X(v), anchor = x > W - R - 22 ? "end" : x < L + 22 ? "start" : "middle";
-    svg += `<line x1="${x}" x2="${x}" y1="${H - B}" y2="${H - B + 4}" class="kp-axis"/><text x="${x}" y="${H - B + 15}" class="kp-tick" text-anchor="${anchor}">${fmtDelay(v)}</text>`;
+    svg += `<line x1="${x}" x2="${x}" y1="${H - B}" y2="${H - B + 4}" class="kp-axis"/><text x="${x}" y="${H - B + 15}" class="kp-tick" text-anchor="${anchor}">${xfmt(v)}</text>`;
   }
   if (y0 < 0 && y1 > 0) svg += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" class="kp-zero"/>`;
   svg += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="kp-axis"/><line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="kp-axis"/>`;
-  svg += `<text x="${(L + W - R) / 2}" y="${H - 3}" class="kp-label" text-anchor="middle">delay${KIN.logX ? " (log)" : ""}</text>`;
+  svg += `<text x="${(L + W - R) / 2}" y="${H - 3}" class="kp-label" text-anchor="middle">${escHtml(o.xlabel || "delay")}${logX ? " (log)" : ""}</text>`;
   svg += `<text x="11" y="${(T + H - B) / 2}" class="kp-label" text-anchor="middle" transform="rotate(-90 11 ${(T + H - B) / 2})">${escHtml(o.ylabel || "")}</text>`;
   for (const l of layers) {
     if (l.kind === "line") {
@@ -2908,7 +2928,84 @@ function renderRun() {
   const legend = run.species.map((sp, j) => `<span style="color:${SPECIES_COLORS[j % SPECIES_COLORS.length]}">● ${escHtml(sp)}</span>`).join(" ");
   $("#kin-pop").insertAdjacentHTML("beforeend", `<div class="hint">${legend} · click a point to show that data set</div>`);
 }
+// SVD tab: settings, singular values against the noise reference, time courses and component maps
+function renderSvd() {
+  const st = KIN.st;
+  if (!st) return;
+  const run = st.run, src = $("#svd-source");
+  for (const o of src.options) o.disabled = o.value !== "series" && !run;
+  if (src.selectedOptions[0]?.disabled) src.value = "series";
+  const runSrc = src.value !== "series";
+  $("#svd-exp-row").classList.toggle("hidden", !runSrc);
+  if (run) {
+    const exps = [...new Set(run.keys.map((q) => q.experiment))];
+    const sel = $("#svd-exp"), prev = sel.value;
+    sel.innerHTML = `<option value="">all</option>` + exps.map((e) => `<option value="${escHtml(e)}">${escHtml(e)}</option>`).join("");
+    sel.value = prev && (prev === "" || exps.includes(prev)) ? prev : (exps.includes("scan") ? "scan" : "");
+  }
+  const sv = st.svd;
+  document.querySelectorAll("#tab-svd .svd-out").forEach((h) => h.classList.toggle("hidden", !sv));
+  if (!sv) { for (const id of ["#svd-sum", "#svd-scree", "#svd-courses", "#svd-comps"]) $(id).innerHTML = ""; return; }
+  const where = sv.region ? `${sv.region.points} grid points within ${sv.region.radius} Å of ${sv.region.atoms.join(", ")}` : `whole cell, ${sv.n_points} reflections`;
+  $("#svd-sum").textContent = `${sv.label}: ${sv.n_maps} maps, ${where}.\n${sv.above} component${sv.above === 1 ? "" : "s"} above the noise. ` +
+    `Noise reference: the same SVD of simulated errors from the maps' sigmas (shared dark included), scaled by ${sv.noise_scale.toFixed(2)} ` +
+    `so that its trailing half matches the data (sigmas ${sv.noise_scale > 1.05 ? "too small" : sv.noise_scale < 0.95 ? "too large" : "about right"}); ` +
+    `a component counts when it exceeds that reference by more than the noise-like tail does (×${sv.threshold.toFixed(2)}).`;
+  if ($("#tab-svd").classList.contains("hidden")) return;
+  const idx = sv.s.map((v, i) => i + 1);
+  svgPlot($("#svd-scree"), { label: "Singular values against component", xlog: false, xfmt: (v) => String(v), xInt: true, xlabel: "component",
+    ylabel: "singular value", height: 170, yInclude: [0], layers: [
+      { kind: "line", color: "#8a909b", dash: "4 3", width: 1.2, data: sv.noise_s.map((v, i) => ({ x: i + 1, y: v * sv.noise_scale })) },
+      { kind: "line", color: "#8a909b", dash: "1 3", width: 1.2, data: sv.noise_s.map((v, i) => ({ x: i + 1, y: v })) },
+      { kind: "points", color: "#4fd0ff", data: sv.s.map((v, i) => ({ x: i + 1, y: v, hollow: i >= sv.above, key: i + 1,
+        title: `C${i + 1}: ${v.toFixed(0)} (noise ${(sv.noise_s[i] * sv.noise_scale).toFixed(0)}), ${(100 * sv.share[i]).toFixed(1)} % of the power` })) }],
+    pick: (k) => cmd("kinetic_svd_map", { component: +k }).catch(() => {}) });
+  $("#svd-scree").insertAdjacentHTML("beforeend", `<div class="hint">● above the noise · dashed: noise reference (scaled) · dotted: from the sigmas as given · click a point for its map</div>`);
+  const n = Math.min(sv.courses.length, Math.max(2, Math.min(4, sv.above + 1)));
+  const pts = sv.delays.map((d, j) => ({ d, j })).filter(({ d }) => d != null).sort((a, b) => a.d - b.d);
+  const layers = [];
+  for (let k = 0; k < n; k++) {
+    const color = SPECIES_COLORS[k % SPECIES_COLORS.length];
+    layers.push({ kind: "line", color, width: 1.2, data: pts.map(({ d, j }) => ({ x: d, y: sv.courses[k][j] })) });
+    layers.push({ kind: "points", color, r: 2.6, data: pts.map(({ d, j }) => ({ x: d, y: sv.courses[k][j], title: `C${k + 1} · ${sv.names[j]} (${fmtDelay(d)}): ${sv.courses[k][j].toFixed(0)}` })) });
+  }
+  svgPlot($("#svd-courses"), { label: "Time courses of the SVD components", ylabel: "projection", height: 190, yInclude: [0], layers });
+  $("#svd-courses").insertAdjacentHTML("beforeend", `<div class="hint">${Array.from({ length: n }, (_, k) => `<span style="color:${SPECIES_COLORS[k % SPECIES_COLORS.length]}">● C${k + 1}</span>`).join(" ")} · log axis: Kinetic tab</div>`);
+  const comps = $("#svd-comps");
+  comps.innerHTML = "";
+  for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "svd");
+  for (let k = 0; k < Math.min(sv.s.length, Math.max(sv.above + 2, 4)); k++) {
+    const head = document.createElement("div");
+    head.className = "hint svd-comp";
+    head.innerHTML = `<b style="color:${SPECIES_COLORS[k % SPECIES_COLORS.length]}">C${k + 1}</b> · ${sv.s[k].toFixed(0)} ` +
+      `(${(sv.s[k] / (sv.noise_s[k] * sv.noise_scale)).toFixed(2)}× noise) · ${(100 * sv.share[k]).toFixed(1)} % of the power${k < sv.above ? "" : " · at the noise level"}`;
+    comps.appendChild(head);
+    const id = sv.maps?.[String(k + 1)], m = id != null ? S.maps.get(id) : null;
+    if (m) { comps.appendChild(mapItem(id, m, "svd")); continue; }
+    const row = document.createElement("div");      // no map yet: ticking it makes it
+    row.className = "item";
+    row.innerHTML = `<input type="checkbox" title="make and show this component's map"><span class="name hint">map not made yet: tick to make it (the maps combined with this component's weights, in noise SD)</span>`;
+    row.querySelector("input").onchange = () => cmd("kinetic_svd_map", { component: k + 1 }).catch(() => {});
+    comps.appendChild(row);
+  }
+}
+$("#svd-source").onchange = renderSvd;
+$("#svd-run").onclick = async () => {
+  const args = { source: $("#svd-source").value };
+  if (args.source !== "series" && $("#svd-exp").value) args.experiment = $("#svd-exp").value;
+  if ($("#svd-tmin").value.trim()) args.t_min = $("#svd-tmin").value.trim();
+  if ($("#svd-tmax").value.trim()) args.t_max = $("#svd-tmax").value.trim();
+  if ($("#svd-region").checked) {
+    const atoms = selSpecs();
+    if (!atoms.length) { $("#svd-msg").textContent = "label atoms first (click them in the view)"; return; }
+    args.atoms = atoms; args.radius = +$("#svd-radius").value || 2;
+  }
+  $("#svd-msg").textContent = "computing…";
+  try { await cmd("kinetic_svd", args); $("#svd-msg").textContent = ""; } catch (e) { $("#svd-msg").textContent = e.message; }
+};
+$("#btn-kin-svd").onclick = () => showSideTab("svd");
 new ResizeObserver(() => { renderKinPlot(); renderRun(); }).observe($("#kin-plot"));
+new ResizeObserver(() => renderSvd()).observe($("#svd-scree"));
 $("#kin-run-open").onclick = () => openDialog("run");
 $("#btn-kin-run").onclick = () => openDialog("run");
 $("#kin-run-close").onclick = () => cmd("kinetic_close_run");
@@ -2944,6 +3041,7 @@ for (const [a, b] of [["#kin-prev", -1], ["#btn-kin-prev", -1], ["#kin-next", 1]
 $("#kin-play").onclick = () => kinPlay();
 $("#btn-kin-play").onclick = () => kinPlay();
 $("#btn-kin-panel").onclick = () => showSideTab("kinetic");
+$("#btn-maps-hide").onclick = () => cmd("hide_maps").then(() => status("all maps hidden")).catch(() => {});
 $("#kin-trace").onclick = () => setTool("trace");
 $("#kin-add").onclick = () => openDialog("data");
 $("#btn-kin-add").onclick = () => openDialog("data");

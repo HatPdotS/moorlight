@@ -164,6 +164,16 @@ traces of a site against delay, and a view of a kinetic refinement run.
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef
   phases), with the explained share of the signal. A trace from the run plots observed against model.
 
+- **SVD** (side tab, or SVD in the Kinetic ribbon): singular value decomposition of the delay series or of a run's
+  observed or residual maps, whole cell or only the density near the labelled atoms, each map in its own noise units.
+  The singular values are compared with the same SVD of simulated errors drawn from the maps' sigmas (the shared dark's
+  error included), scaled so its trailing half matches the data; the scale says whether the sigmas are too small. Time
+  courses of the components against delay, and the map of any component, contoured in noise SD.
+- Component maps have the same controls as the Maps list (show, level, blur, close) and are shown like any other map.
+- The Kinetic tab's maps start hidden: computing the series or opening a run shows nothing until a delay or data set is
+  picked; the series and the run then show one map at a time.
+- Unticked data sets stay loaded but leave the series, traces and SVD. *Hide all* (Maps heading) hides every map.
+
 All of it is in session manifests: a `kinetic` block lists the data sets (paths, delays, the reference), the model for
 the phases, the options and a run; Moorlight computes the difference maps when the session opens. From a script:
 
@@ -179,7 +189,8 @@ m.write("scan.moorlight.json")
 ```
 
 The same as commands (`kinetic_add_data`, `kinetic_add_folder`, `kinetic_difference_maps`, `kinetic_series`,
-`kinetic_trace`, `kinetic_open_run`, `kinetic_run_show`) for Claude and scripts.
+`kinetic_trace`, `kinetic_open_run`, `kinetic_run_show`, `kinetic_svd`, `kinetic_svd_map`, `hide_maps`) for
+Claude and scripts.
 
 ## Remote data over SSH
 
