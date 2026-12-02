@@ -237,6 +237,8 @@ class XMap:
         self.b_blur = 0.0      # B (Å^2) applied to the map: > 0 blurred, < 0 sharpened, 0 as read
         self._base = None      # the values as read while a B is applied
         self._d_est = None     # CCP4 maps: data resolution read off the coefficients (for the sharpening limit)
+        self.series = False    # a map of the Kinetic tab's delay series (kinetic.py)
+        self.noise = None      # noise rms in map units (difference maps of the Kinetic tab), for levels in noise SD
 
     @property
     def grid(self) -> gemmi.FloatGrid:
@@ -322,6 +324,7 @@ class XMap:
             "max_sigma": None if self.max_sigma is None else round(self.max_sigma, 2),
             "b_blur": self.b_blur,
             "b_limits": list(self.b_limits(estimate=False)),
+            "series": self.series, "noise": self.noise,
         }
 
     def spacing(self):

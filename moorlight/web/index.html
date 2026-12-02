@@ -23,6 +23,7 @@
         <button role="tab" id="tab-build" data-rtab="build" aria-selected="false" aria-controls="rp-build" title="Double-click a tab to collapse or expand the ribbon">Build</button>
         <button role="tab" id="tab-refine" data-rtab="refine" aria-selected="true" aria-controls="rp-refine" title="Double-click a tab to collapse or expand the ribbon">Refine</button>
         <button role="tab" id="tab-figure" data-rtab="figure" aria-selected="false" aria-controls="rp-figure" title="Double-click a tab to collapse or expand the ribbon">Figure</button>
+        <button role="tab" id="tab-kinetic" data-rtab="kinetic" aria-selected="false" aria-controls="rp-kinetic" title="Data sets along a delay axis, difference maps, delay series and site traces. Double-click a tab to collapse or expand the ribbon">Kinetic</button>
       </div>
       <span class="flex-gap"></span>
       <div id="qat" aria-label="Quick access">
@@ -88,6 +89,26 @@
           <button id="btn-figure" data-q="btn-figure" data-label="Figure…" title="Publication figure of this view">Figure…</button>
         </div><div class="rg-cap">Figure</div></div>
       </div>
+      <div class="rpanel" id="rp-kinetic" role="tabpanel" aria-labelledby="tab-kinetic" hidden>
+        <div class="rgroup"><div class="rg-btns">
+          <button id="btn-kin-add" data-q="btn-kin-add" data-label="Add data" title="Add MTZs with observed data as data sets (one by one, or all files of a folder matching a pattern)">Add data…</button>
+          <button id="btn-kin-compute" data-q="btn-kin-compute" data-label="Δ maps" title="Difference maps of every used data set against the reference, with TorchRef (as torchref.difference-map)">Difference maps</button>
+        </div><div class="rg-cap">Data</div></div>
+        <div class="rgroup"><div class="rg-btns">
+          <button id="btn-kin-prev" data-q="btn-kin-prev" data-label="◀ delay" data-key="[" title="Previous delay of the series">◀</button>
+          <button id="btn-kin-play" data-q="btn-kin-play" data-label="Play" aria-pressed="false" title="Step through the delays">Play</button>
+          <button id="btn-kin-next" data-q="btn-kin-next" data-label="delay ▶" data-key="]" title="Next delay of the series">▶</button>
+        </div><div class="rg-cap">Delay series</div></div>
+        <div class="rgroup"><div class="rg-btns">
+          <button data-tool="trace" data-q="trace" data-label="Trace site" data-key="T" title="Click an atom: the series maps' mean in a sphere there, against delay, with a fit">Trace site</button>
+        </div><div class="rg-cap">Trace</div></div>
+        <div class="rgroup"><div class="rg-btns">
+          <button id="btn-kin-run" data-q="btn-kin-run" data-label="Open run" title="Open a kinetic refinement run: species models, scheme, populations, observed / model / residual maps per data set">Open run…</button>
+        </div><div class="rg-cap">Kinetic run</div></div>
+        <div class="rgroup"><div class="rg-btns">
+          <button id="btn-kin-panel" data-q="btn-kin-panel" data-label="Kinetic panel" title="Show the Kinetic panel (data sets, options, series, trace)">Panel</button>
+        </div><div class="rg-cap">Show</div></div>
+      </div>
     </div>
     <div id="qa-menu" class="hidden" role="menu"><button role="menuitem" id="qa-menu-act"></button></div>
   </div>
@@ -107,6 +128,7 @@
       <div id="tabs">
         <button data-tab="display" class="active">Display</button>
         <button data-tab="analysis">Peaks</button>
+        <button data-tab="kinetic">Kinetic</button>
         <button data-tab="chat">Claude</button>
       </div>
       <div id="tab-display" class="tab">
@@ -165,6 +187,48 @@
         <div class="row"><button id="btn-find-waters">Find water sites</button></div>
         <div id="peak-list"></div>
       </div>
+      <div id="tab-kinetic" class="tab hidden">
+        <h3>Data sets <span class="hint">● reference (dark) · ✓ used · delays editable</span></h3>
+        <div id="kin-ds"></div>
+        <div class="row"><button id="kin-add">Add data…</button><button id="kin-clear" title="Remove every data set and its difference map">Remove all</button></div>
+        <h3>Difference maps <span class="hint">TorchRef, as torchref.difference-map</span></h3>
+        <div class="row"><label style="width:62px" title="its phases, fitted to the reference data, carry the maps">phases</label><select id="kin-model" style="flex:1"></select></div>
+        <div class="row"><label style="width:62px">weight</label><select id="kin-weight">
+            <option value="W_InVa">inverse variance (W_InVa)</option><option value="W_Q">q (W_Q)</option><option value="none">none</option></select>
+          <label title="resolution cut-off (Å); empty: all data">d<sub>min</sub> <input id="kin-dmin" type="number" step="0.1" min="0" style="width:52px" placeholder="all"></label></div>
+        <div class="row"><label title="a bulk-solvent term in the scaler of the phase model; off for crystals whose voids are modelled atom by atom"><input type="checkbox" id="kin-solvent"> bulk solvent</label></div>
+        <div class="row"><button id="kin-compute">Compute difference maps</button><button id="kin-cancel" class="hidden">Cancel</button></div>
+        <div id="kin-job" class="hint"></div>
+        <h3>Delay series</h3>
+        <div class="row kin-series"><button id="kin-prev" title="Previous delay ([)">◀</button>
+          <input type="range" id="kin-slider" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Delay">
+          <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button></div>
+        <div class="row"><span id="kin-current" style="flex:1"></span>
+          <label title="contour of every series map, in noise SD (noise from SIGdF, so the same significance at every delay)">level ± <input id="kin-level" type="number" step="0.5" min="0.5" style="width:52px"> SD</label></div>
+        <h3>Kinetic run <span class="hint" id="kin-run-name"></span></h3>
+        <div class="row"><button id="kin-run-open">Open run…</button><button id="kin-run-close" class="hidden">Close run</button></div>
+        <div id="kin-run" class="hidden">
+          <div id="kin-run-sum" class="hint"></div>
+          <div id="kin-pop"></div>
+          <div class="row"><button id="kin-run-prev" title="Previous data set of the run">◀</button>
+            <select id="kin-run-key" style="flex:1" aria-label="Data set of the run"></select>
+            <button id="kin-run-next" title="Next data set of the run">▶</button></div>
+          <div class="row seg" id="kin-run-view" role="group" aria-label="Map shown">
+            <button type="button" data-view="observed" aria-pressed="true" title="light − its dark, measured">Observed</button><button type="button" data-view="model" aria-pressed="false" title="the run's predicted difference at this data set's populations">Model</button><button type="button" data-view="residual" aria-pressed="false" title="observed − model: what the run does not explain">Residual</button></div>
+          <div id="kin-run-cur" class="hint"></div>
+        </div>
+        <h3>Site trace</h3>
+        <div class="row hidden" id="kin-src-row"><label style="width:62px">from</label><select id="kin-src" style="flex:1">
+          <option value="series">the delay series (difference maps of the data sets)</option>
+          <option value="run">the kinetic run: observed and model</option></select></div>
+        <div class="row"><button data-tool="trace" id="kin-trace" title="Click an atom (T)">Trace clicked atom</button>
+          <label title="sphere radius">r <input id="kin-radius" type="number" step="0.1" min="0.1" style="width:48px"> Å</label>
+          <select id="kin-fit" title="fit to the trace">
+            <option value="none">no fit</option><option value="step">step (rise)</option><option value="decay">decay + plateau</option><option value="rise_decay">rise + decay</option></select></div>
+        <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
+        <div id="kin-plot"></div>
+        <div id="kin-fitres" class="hint"></div>
+      </div>
       <div id="tab-chat" class="tab hidden">
         <div id="chat-log"></div>
         <div id="chat-controls">
@@ -210,6 +274,11 @@
       <div class="row">
         <label class="hint"><input type="checkbox" id="open-all"> all files</label>
         <span id="open-msg" class="hint" style="flex:1"></span>
+      </div>
+      <div class="row hidden" id="open-data-row">
+        <label class="hint" for="open-pattern">files</label><input id="open-pattern" value="*.mtz" style="width:150px" spellcheck="false" title="glob, e.g. merged_scan_positive_*.mtz">
+        <label class="hint" for="open-csv">delays CSV</label><input id="open-csv" style="flex:1" spellcheck="false" placeholder="optional: name/state + delay columns">
+        <button id="open-add-all" title="Add every file of this folder that matches as a data set">Add matching</button>
       </div>
       <div class="row">
         <button id="open-dir" title="Load this folder as a refinement run: TorchRef, phenix or refmac output (models, MTZ, dictionaries)">Open this folder</button>

@@ -2,6 +2,15 @@
 
 ## 0.4.0 (unreleased)
 
+- **Kinetic tab** for data along a delay axis: MTZs with observed data become data sets with delays (one by one, a
+  folder by pattern, delays from names, a CSV or typed), one of them the reference. *Difference maps* runs TorchRef's
+  difference-map pipeline (as `torchref.difference-map`, no light model) for each against the reference, in the
+  background and cached in `.moorlight/kinetic/`, optionally without the scaler's bulk-solvent term. The maps form a
+  delay series stepped with a slider, ◀ ▶, `[` `]` or Play, at one level in noise SD. *Trace site* (`T`) plots a site's
+  sphere mean in every map against delay with its error and a step, decay or rise-and-decay fit. *Open run…* shows a
+  kinetic refinement run: species models, scheme, time constants, populations, and per data set the observed, model
+  and residual difference maps; traces from a run plot observed against model. Session manifests take a `kinetic`
+  block (`Manifest.dataset()`, `Manifest.kinetic()`); commands `kinetic_*`.
 - The scroll wheel, trackpad scroll and + / − set the level of the only map shown; with several maps shown, of the
   map marked ● (as before).
 - **Delete one thing after another:** the Delete tool stays on after a deletion, like Fix atoms and Distance, until Esc

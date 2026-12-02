@@ -1,0 +1,1118 @@
+"""Kinetic analysis: data sets along a delay axis, difference maps against a reference, the delay series of those
+maps, density traces at a site with rise / decay fits.
+
+Data sets are observed data (an MTZ with F/SIGF or I/SIGI) with a delay each. One of them is the reference (the
+dark). A difference map is TorchRef's, exactly as ``torchref.difference-map`` makes it without a light model:
+dF = |Fo| - |Fo_reference| after TorchRef's scaling of the two sets (``DatasetCollection.scale``), on the phases of
+the phase model fitted to the reference data alone, shown weighted by one of TorchRef's weights (W_InVa: inverse
+variance, W_Q) or unweighted. Nothing here weights or scales data itself. Optionally the scaler has no bulk-solvent
+term (for crystals whose voids are modelled atom by atom).
+
+Results are cached under ``<workdir>/.moorlight/kinetic/<key>/difference_map.mtz``; the key covers the contents of
+both data files, the phase model's coordinates, the dictionaries and the options, so changing any of them computes
+again and nothing else does.
+
+Levels of the series are in noise SD: each map's noise rms from SIGdF (times the weight) by Parseval, so one level
+is the same significance at every delay. A trace is the mean of a map in a sphere at a site, in the same noise SD,
+with the error of that sphere mean from SIGdF (the sphere's transform per reflection), for every map of the series.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import warnings
+
+import gemmi
+import numpy as np
+
+from .commands import command
+from .maps import XMap, _rms_estimate
+
+WEIGHTS = ("W_InVa", "W_Q", "none")
+FITS = ("none", "step", "decay", "rise_decay")
+CACHE_VERSION = 1
+
+_UNITS = {"fs": 1e-3, "ps": 1.0, "ns": 1e3, "us": 1e6, "µs": 1e6, "μs": 1e6, "ms": 1e9}
+_DELAY_TEXT = re.compile(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s*(fs|ps|ns|us|µs|μs|ms)?\s*$", re.I)
+# in a file or state name: 3p5ps, 45ps, 2ns, 3.5us, m1ps / minus1ps (negative)
+_DELAY_NAME = re.compile(r"(?<![A-Za-z0-9])(m|minus|neg)?(\d+(?:[.p]\d+)?)(fs|ps|ns|us|µs|μs|ms)(?![A-Za-z])", re.I)
+_REF_NAME = re.compile(r"(dark|negative|reference|ground|off)", re.I)
+
+
+def parse_delay(v):
+    """Delay in ps from a number (ps) or text ('3.5 ps', '500 fs', '2ns', '3.5 µs'); None for empty."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = _DELAY_TEXT.match(str(v))
+    if not m:
+        raise ValueError(f"cannot read the delay {v!r}; use e.g. 3.5 ps, 500 fs, 2 ns or a number in ps")
+    return float(m.group(1)) * _UNITS[(m.group(2) or "ps").lower().replace("μ", "µ")]
+
+
+def delay_from_name(name):
+    """The delay a file or state name states (the last one in it), in ps; None if it names none."""
+    found = list(_DELAY_NAME.finditer(os.path.basename(str(name))))
+    if not found:
+        return None
+    m = found[-1]
+    v = float(m.group(2).replace("p", ".")) * _UNITS[m.group(3).lower().replace("μ", "µ")]
+    return -v if m.group(1) else v
+
+
+def fmt_delay(ps):
+    """3.47 ps, 146 fs, 2 ns, 3.5 µs."""
+    if ps is None:
+        return "no delay"
+    a = abs(ps)
+    for unit, f in (("fs", 1e-3), ("ps", 1.0), ("ns", 1e3), ("µs", 1e6)):
+        if a < 1000 * f:
+            return f"{ps / f:.3g} {unit}"
+    return f"{ps / 1e9:.3g} ms"
+
+
+def _digest(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------------------------------------------ fits
+def _phi(x):
+    from scipy.special import ndtr
+    return ndtr(x)
+
+
+def _grid(lo, hi, n, log=False):
+    if log:
+        return np.exp(np.linspace(np.log(lo), np.log(hi), n))
+    return np.linspace(lo, hi, n)
+
+
+def _bases(model, t, p):
+    """Basis functions (nb, n) of a model at nonlinear parameters p (dict) for times t."""
+    if model == "step":
+        return np.stack([_phi((t - p["t0"]) / p["width"])])
+    if model == "decay":
+        d = np.exp(-(t - p["t_start"]) / p["tau"])
+        return np.stack([d, np.ones_like(d)])
+    if model == "rise_decay":
+        s = _phi((t - p["t0"]) / p["width"])
+        return np.stack([s * np.exp(-np.clip(t - p["t0"], 0, None) / p["tau"]), s])
+    raise ValueError(f"fit must be one of {', '.join(FITS)}")
+
+
+LINEAR = {"step": ["amplitude"], "decay": ["amplitude", "plateau"], "rise_decay": ["amplitude", "plateau"]}
+FORMULA = {"step": "A·Φ((t − t0)/w)", "decay": "A·exp(−(t − t1)/τ) + C", "rise_decay": "Φ((t − t0)/w)·(A·exp(−(t − t0)/τ) + C)"}
+
+
+def fit_trace(t, y, e, model="step"):
+    """Weighted least-squares fit of a trace: a grid over the nonlinear parameters (rise time t0 and width w of an
+    error-function step, decay time τ), amplitudes solved exactly at each grid point. Ranges are where
+    χ² ≤ χ²_min + max(1, χ²_min/dof) (profile over the grid). Returns the best parameters, ranges, χ² and a curve."""
+    t, y, e = (np.asarray(v, float) for v in (t, y, e))
+    ok = np.isfinite(t) & np.isfinite(y) & np.isfinite(e) & (e > 0)
+    t, y, e = t[ok], y[ok], e[ok]
+    nb = len(LINEAR[model])
+    n_nonlin = {"step": 2, "decay": 1, "rise_decay": 3}[model]
+    if len(t) < nb + n_nonlin + 1:
+        raise ValueError(f"a {model} fit needs at least {nb + n_nonlin + 1} points with errors, not {len(t)}")
+    tmin, tmax = float(t.min()), float(t.max())
+    span = (tmax - tmin) or 1.0
+    ut = np.unique(t)
+    dmin = float(np.diff(ut).min()) if len(ut) > 1 else span
+    grids = {}
+    if model in ("step", "rise_decay"):
+        # onsets: an even grid plus every delay and every midpoint, so delays from fs to ns are all covered
+        extra = np.concatenate([ut, (ut[1:] + ut[:-1]) / 2, ut[:1] - (np.diff(ut)[:1] if len(ut) > 1 else [span])])
+        grids["t0"] = np.unique(np.concatenate([_grid(tmin - 0.1 * span, tmax, 41 if model == "step" else 25), extra]))
+        grids["width"] = _grid(max(dmin / 8, span * 1e-4), span, 41 if model == "step" else 25, log=True)
+    if model in ("decay", "rise_decay"):
+        grids["tau"] = _grid(max(dmin / 4, span * 1e-3), 20 * span, 61 if model == "decay" else 41, log=True)
+    names = list(grids)
+    logs = {"width", "tau"}
+    w = 1 / e ** 2
+
+    def scan(grid):
+        mesh = np.meshgrid(*[grid[k] for k in names], indexing="ij")
+        combos = np.stack([m.ravel() for m in mesh], 1)        # (K, n_nonlin)
+        chi = np.empty(len(combos))
+        best = (np.inf, None, None, None)
+        for i0 in range(0, len(combos), 4096):
+            c = combos[i0:i0 + 4096]
+            p = {k: c[:, j, None] for j, k in enumerate(names)}
+            p["t_start"] = tmin
+            B = _bases(model, t[None, :], p)                   # (nb, k, n)
+            A = np.einsum("akn,bkn,n->kab", B, B, w)           # normal matrices (k, nb, nb)
+            r = np.einsum("akn,n->ka", B, w * y)
+            A = A + np.eye(nb)[None] * 1e-12 * np.trace(A, axis1=1, axis2=2)[:, None, None]
+            coef = np.linalg.solve(A, r[..., None])[..., 0]      # (k, nb)
+            res = y[None, :] - np.einsum("ka,akn->kn", coef, B)
+            chi[i0:i0 + len(c)] = (res ** 2 * w).sum(1)
+            k = int(np.argmin(chi[i0:i0 + len(c)]))
+            if chi[i0 + k] < best[0]:
+                best = (float(chi[i0 + k]), c[k], coef[k], np.linalg.inv(A[k]))
+        return combos, chi, best
+
+    combos, chi, best = scan(grids)
+    dof = max(1, len(t) - nb - n_nonlin)
+    # second pass: a fine grid over the region the first pass allows (one coarse step beyond it on each side), so the
+    # best values and their ranges are not limited by the spacing of the first grid
+    near1 = chi <= best[0] + max(1.0, best[0] / dof)
+    fine = {}
+    for j, k in enumerate(names):
+        g = grids[k]
+        v = combos[near1, j]
+        ilo, ihi = int(np.searchsorted(g, v.min())), int(np.searchsorted(g, v.max()))
+        lo, hi = g[max(ilo - 1, 0)], g[min(ihi + 1, len(g) - 1)]
+        fine[k] = _grid(lo, hi, 31 if len(names) < 3 else 21, log=k in logs and lo > 0)
+    c2, chi2s, best2 = scan(fine)
+    combos, chi = np.concatenate([combos, c2]), np.concatenate([chi, chi2s])
+    if best2[0] < best[0]:
+        best = best2
+    chi2, cbest, coef, cov = best
+    scale = max(1.0, chi2 / dof)
+    near = chi <= chi2 + scale
+    params = {}
+    for j, k in enumerate(names):
+        v = combos[near, j]
+        params[k] = {"value": float(cbest[j]), "low": float(v.min()), "high": float(v.max()),
+                     "at_grid_edge": bool(np.isclose(cbest[j], grids[k][0]) or np.isclose(cbest[j], grids[k][-1]))}
+    for j, k in enumerate(LINEAR[model]):
+        sd = float(np.sqrt(cov[j, j] * scale))
+        params[k] = {"value": float(coef[j]), "low": float(coef[j] - sd), "high": float(coef[j] + sd)}
+    tc = np.linspace(tmin, tmax, 240)
+    pc = {k: cbest[j] for j, k in enumerate(names)}
+    pc["t_start"] = tmin
+    curve = coef @ _bases(model, tc, pc)
+    if model == "decay":
+        params["t1"] = {"value": tmin, "low": tmin, "high": tmin, "fixed": True}
+    return {"model": model, "formula": FORMULA[model], "params": params, "chi2": chi2, "dof": dof,
+            "chi2_per_dof": chi2 / dof, "n": int(len(t)), "curve": {"t": tc.tolist(), "y": curve.tolist()}}
+
+
+# ------------------------------------------------------------------------------------------------ sphere
+def sphere_mean(xmap, center, radius):
+    """Mean of a map in a sphere (grid points within radius of center; the nearest point for a tiny sphere)."""
+    arr, origin, step = xmap.box(center, max(radius, xmap.spacing()))
+    n = arr.shape[0]
+    ax = origin[:, None] + np.arange(n)[None, :] * step              # (3, n)
+    d2 = ((ax[0][:, None, None] - center[0]) ** 2 + (ax[1][None, :, None] - center[1]) ** 2
+          + (ax[2][None, None, :] - center[2]) ** 2)
+    m = d2 <= radius ** 2
+    if not m.any():
+        m = d2 == d2.min()
+    return float(arr[m].mean())
+
+
+def sphere_noise(mtz, sig, radius):
+    """SD of the mean of a map in a sphere of the given radius from per-reflection errors (column sig, may be 'S*W'):
+    the sphere's transform G(u) = 3(sin u - u cos u)/u^3, u = 2 pi r / d, per reflection, then Parseval."""
+    c, _, w = sig.partition("*")
+    a = np.array(mtz.column_with_label(c), dtype=float)
+    if w:
+        a = a * np.array(mtz.column_with_label(w), dtype=float)
+    d = np.array(mtz.make_d_array(), dtype=float)
+    ok = np.isfinite(a) & np.isfinite(d) & (d > 0)
+    a, d = a[ok], d[ok]
+    u = 2 * np.pi * radius / d
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = np.where(u < 1e-3, 1.0, 3 * (np.sin(u) - u * np.cos(u)) / u ** 3)
+    n_p1 = len(mtz.spacegroup.operations()) * 2
+    return float(np.sqrt(n_p1 * ((a * g) ** 2).sum()) / mtz.cell.volume)
+
+
+# ------------------------------------------------------------------------------------------------ TorchRef
+def compute_difference(ref_path, ref_cols, path, cols, model_path, cifs, d_min, solvent, out_mtz):
+    """TorchRef's difference map of one data set against the reference (``torchref.difference-map`` without a light
+    model): writes out_mtz and returns the dark model's R-factors."""
+    import torch
+    from torchref.cli._common import load_model
+    from torchref.cli.collection_difference_refine import compute_rfactors, setup_dataset_collection, write_results_mtz
+    from torchref.scaling.scaler import Scaler
+
+    from . import recip
+
+    class NoSolventScaler(Scaler):        # as the protocol's component_refine: no bulk-solvent term
+        def setup_solvent(self):
+            self.solvent = None
+
+    cpu = torch.device("cpu")
+    with recip._lock, recip._torchref_default_device(cpu), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dc = setup_dataset_collection(ref_path, path, d_min, "cpu", column_names_dark=recip.column_names(ref_path, ref_cols),
+                                      column_names_light=recip.column_names(path, cols))
+        res = d_min or min(dc["dark"].d_min, dc["light"].d_min)
+        model = load_model(model_path, max_res=res, device="cpu", cif=list(cifs) or None)
+        scaler = (Scaler if solvent else NoSolventScaler)(model, dc["dark"], device="cpu")
+        scaler.initialize().refine_lbfgs()
+        r_work, r_free = compute_rfactors(model, dc["dark"], scaler)
+        tmp = out_mtz + ".part"
+        with torch.no_grad():
+            write_results_mtz(dc, model, scaler, tmp, program="difference-map")
+        os.replace(tmp, out_mtz)
+    return {"r_work": float(r_work), "r_free": float(r_free), "d_min": float(res)}
+
+
+def model_phases(model_path, cifs, hkl, d_min):
+    """Phases (degrees) of a model's TorchRef structure factors at hkl."""
+    import torch
+    from torchref.cli._common import load_model
+
+    from . import recip
+
+    with recip._lock, recip._torchref_default_device(torch.device("cpu")), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model = load_model(model_path, max_res=d_min, device="cpu", cif=list(cifs) or None)
+        with torch.no_grad():
+            f = model(torch.as_tensor(np.asarray(hkl), dtype=torch.int64))
+    return np.degrees(np.angle(f.cpu().numpy())).astype(np.float32)
+
+
+def inverse_variance_weights(sig):
+    """TorchRef's inverse-variance difference weight (W_InVa): 1/sigma^2, sigma floored, normalised to mean one."""
+    import torch
+    from torchref.maps.ded_weights import _inverse_variance, normalise_mean_one
+
+    return normalise_mean_one(_inverse_variance(torch.as_tensor(np.asarray(sig, dtype=np.float64)))).numpy()
+
+
+def write_run_mtz(path, cell, sg, hkl, obs, mod, sig, phi):
+    """Map coefficients of one data set of a kinetic run: observed, model and residual differences, their sigma,
+    TorchRef's inverse-variance weight, and the dark model's phases."""
+    mtz = gemmi.Mtz(with_base=True)
+    mtz.spacegroup = sg
+    mtz.set_cell_for_all(cell)
+    mtz.add_dataset("kinetic run")
+    for label, typ in (("dF_obs", "F"), ("dF_model", "F"), ("dF_resid", "F"), ("SIGdF", "Q"), ("W_InVa", "W"),
+                       ("PHI", "P")):
+        mtz.add_column(label, typ)
+    data = np.column_stack([hkl.astype(np.float32), obs, mod, obs - mod, sig, inverse_variance_weights(sig), phi])
+    mtz.set_data(data.astype(np.float32))
+    mtz.update_reso()
+    tmp = path + ".part"
+    mtz.write_to_file(tmp)
+    os.replace(tmp, path)
+
+
+def _pair_delay(key):
+    """'p3p5_light' -> 3.5 ps, 'p45_light' -> 45 ps, 'p2ns_light' -> 2 ns (fixed light/dark pairs of a run)."""
+    m = re.match(r"^p(\d+(?:p\d+)?)(fs|ps|ns|us)?_", key)
+    if not m:
+        return None
+    return float(m.group(1).replace("p", ".")) * _UNITS[(m.group(2) or "ps").lower()]
+
+
+# ------------------------------------------------------------------------------------------------ commands
+DS = ("string", "data set: its id, name or file")
+
+
+class KineticMixin:
+    """Kinetic tab: the Session's data sets, difference maps, delay series and traces (see the module doc)."""
+
+    def _kinetic_init(self):
+        self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
+                    "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
+                    "job": None, "trace": None, "trace_source": None, "run": None}
+        self._kin_thread = None
+
+    # ---------------------------------------------------------------- state
+    def kinetic_state(self):
+        k = self.kin
+        series = self._series()
+        cur = self._current(series)
+        job = dict(k["job"]) if k["job"] else None
+        if job:
+            job.pop("cancel", None)
+        return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": k["reference"],
+                "phase_model": k["phase_model"], "weight": k["weight"], "d_min": k["d_min"], "solvent": k["solvent"],
+                "level": k["level"], "radius": k["radius"], "fit": k["fit"],
+                "series": [{"dataset": x.kin_ds, "map": x.id, "delay": self.kin["datasets"][x.kin_ds]["delay"],
+                            "label": fmt_delay(self.kin["datasets"][x.kin_ds]["delay"]),
+                            "name": self.kin["datasets"][x.kin_ds]["name"], "noise": x.noise} for x in series],
+                "index": cur, "job": job, "trace": k["trace"], "trace_source": self._trace_source(),
+                "run": self._run_info()}
+
+    def push_kinetic(self):
+        self.broadcast({"type": "kinetic", "state": self.kinetic_state()})
+
+    def _ds_info(self, d):
+        return {"id": d["id"], "name": d["name"], "file": self._origin(d["path"]), "columns": d["columns"],
+                "delay": d["delay"], "delay_text": fmt_delay(d["delay"]) if d["delay"] is not None else "",
+                "use": d["use"], "reference": d["id"] == self.kin["reference"],
+                "map": next((x.id for x in self.maps.values() if getattr(x, "kin_ds", None) == d["id"]), None)}
+
+    def _datasets(self):
+        return sorted(self.kin["datasets"].values(),
+                      key=lambda d: (d["delay"] is None, d["delay"] if d["delay"] is not None else 0, d["name"]))
+
+    def _ds(self, spec):
+        """A data set by id, name or file (local or remote path)."""
+        ds = self.kin["datasets"]
+        if spec is None:
+            raise ValueError("no data set given")
+        if isinstance(spec, int) or (isinstance(spec, str) and spec.isdigit()):
+            if int(spec) in ds:
+                return ds[int(spec)]
+        for d in ds.values():
+            if spec in (d["name"], d["path"], self._origin(d["path"])) or os.path.basename(d["path"]) == spec:
+                return d
+        raise ValueError(f"no data set {spec!r} (data sets: {', '.join(d['name'] for d in self._datasets()) or 'none'})")
+
+    def _series(self):
+        xs = [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]]
+        order = {d["id"]: i for i, d in enumerate(self._datasets())}
+        return sorted(xs, key=lambda x: order[x.kin_ds])
+
+    def _current(self, series):
+        if not series:
+            return None
+        vis = [i for i, x in enumerate(series) if x.visible]
+        if len(vis) == 1:
+            return vis[0]
+        return min(max(int(self.kin["index"]), 0), len(series) - 1)
+
+    # ---------------------------------------------------------------- data sets
+    @command("Kinetic: add data sets (MTZs with observed F/SIGF or I/SIGI), each with a delay. Delays are numbers in ps "
+             "or text ('3.5 ps', '500 fs', '2 ns'); without one, a delay in the file name is used (3p5ps, 45ps, 2ns). "
+             "A file named dark / negative / reference becomes the reference if none is set.",
+             {"paths": ("array", "MTZ files (local, host:/path or a named remote)"),
+              "delays": ("array", "delays, one per file (number in ps or text); null for none"),
+              "names": ("array", "names, one per file (default: the file name without merged_ and .mtz)"),
+              "columns": ("string", "observed columns 'F/SIGF' when a file has several sets"),
+              "reference": ("string", "the file or name that is the reference (dark)")})
+    def kinetic_add_data(self, paths, delays=None, names=None, columns=None, reference=None):
+        from .recip import observed_sets
+
+        if isinstance(paths, str):
+            paths = [paths]
+        delays = list(delays or [])
+        names = list(names or [])
+        added, errors = [], []
+        for i, p in enumerate(paths):
+            try:
+                local = self._input(p)
+                sets = observed_sets(local)
+                cols = columns if columns else (sets[0] if len(sets) == 1 else None)
+                if not cols:
+                    raise ValueError(f"{'no' if not sets else 'several'} observed data sets "
+                                     f"({', '.join(sets) or 'none'}); give columns=")
+                if columns and columns.replace(",", "/") not in sets:
+                    raise ValueError(f"no observed columns {columns} (there: {', '.join(sets) or 'none'})")
+                stem = os.path.basename(str(p))
+                stem = re.sub(r"\.mtz$", "", stem, flags=re.I)
+                stem = re.sub(r"^merged_", "", stem)
+                name = str(names[i]) if i < len(names) and names[i] else stem
+                delay = parse_delay(delays[i]) if i < len(delays) and delays[i] is not None else delay_from_name(stem)
+                same = next((d for d in self.kin["datasets"].values()
+                             if self._origin(d["path"]) == self._origin(local)), None)
+                if same:
+                    same.update(name=name, delay=delay if delay is not None else same["delay"], columns=cols)
+                    added.append(same["id"])
+                    continue
+                d = {"id": self.kin["next"], "name": name, "path": local, "columns": cols.replace(",", "/"),
+                     "delay": delay, "use": True}
+                self.kin["next"] += 1
+                self.kin["datasets"][d["id"]] = d
+                added.append(d["id"])
+            except Exception as e:
+                errors.append(f"{p}: {e}")
+        if reference is not None:
+            self.kin["reference"] = self._ds(reference)["id"]
+        elif self.kin["reference"] not in self.kin["datasets"]:
+            ref = next((d for d in self._datasets() if _REF_NAME.search(d["name"])), None)
+            self.kin["reference"] = ref["id"] if ref else None
+        self.push_kinetic()
+        self.say(f"kinetic: {len(added)} data sets added" + (f"; not added: {'; '.join(errors)}" if errors else ""))
+        return {"added": [self._ds_info(self.kin["datasets"][i]) for i in added], "errors": errors,
+                "reference": self.kin["reference"]}
+
+    @command("Kinetic: add every MTZ in a folder whose name matches a pattern (glob, e.g. 'merged_scan_positive_*.mtz') "
+             "as data sets, delays from the names unless given in a CSV (columns name or file, and delay with a "
+             "unit or delay_ps / delay_fs).",
+             {"folder": ("string", "folder (local or host:/path)"), "pattern": ("string", "glob (default *.mtz)"),
+              "delays_csv": ("string", "optional CSV with delays"), "reference": ("string", "reference file or name")})
+    def kinetic_add_folder(self, folder, pattern="*.mtz", delays_csv=None, reference=None):
+        import fnmatch
+
+        rem = self.remotes.resolve(folder)
+        if rem:
+            host, port, rpath = rem
+            ls = self.remotes.listdir(host, rpath, port)
+            base = ls["path"].rstrip("/")
+            from .remote import spec as remote_spec
+            files = [remote_spec(host, f"{base}/{e['name']}", port) for e in ls["entries"]
+                     if not e["dir"] and fnmatch.fnmatch(e["name"], pattern)]
+        else:
+            d = self._path(folder)
+            files = [os.path.join(d, n) for n in os.listdir(d) if fnmatch.fnmatch(n, pattern)]
+        files.sort()
+        if not files:
+            raise ValueError(f"no files matching {pattern} in {folder}")
+        delays = [None] * len(files)
+        if delays_csv:
+            import csv
+            with open(self._input(delays_csv)) as fh:
+                rows = list(csv.DictReader(fh))
+            table = {}
+            for r in rows:
+                key = r.get("name") or r.get("state") or r.get("training_state") or r.get("file")
+                if key is None:
+                    continue
+                if r.get("delay"):
+                    v = parse_delay(r["delay"])
+                elif r.get("delay_ps"):
+                    v = float(r["delay_ps"])
+                elif r.get("delay_fs") or r.get("delay_median_fs"):
+                    v = float(r.get("delay_fs") or r["delay_median_fs"]) / 1000
+                else:
+                    continue
+                table[os.path.basename(key)] = v
+            for i, f in enumerate(files):
+                n = os.path.basename(f)
+                stem = re.sub(r"^merged_", "", re.sub(r"\.mtz$", "", n, flags=re.I))
+                delays[i] = table.get(n, table.get(stem, table.get(re.sub(r"\.mtz$", "", n))))
+        return self.kinetic_add_data(files, delays=delays, reference=reference)
+
+    @command("Kinetic: change a data set: name, delay, whether it is used, or make it the reference.",
+             {"dataset": DS, "name": ("string", ""), "delay": ("string", "number in ps or text with a unit"),
+              "use": ("boolean", "used for difference maps"), "reference": ("boolean", "make it the reference")})
+    def kinetic_set_data(self, dataset, name=None, delay=None, use=None, reference=None):
+        d = self._ds(dataset)
+        if name:
+            d["name"] = str(name)
+        if delay is not None:
+            d["delay"] = parse_delay(delay)
+        if use is not None:
+            d["use"] = bool(use)
+        if reference:
+            self.kin["reference"] = d["id"]
+        for x in self.maps.values():          # the series map keeps its data set's name and delay
+            if getattr(x, "kin_ds", None) == d["id"]:
+                x.name = self._series_name(d)
+        self.push_maps()
+        self.push_kinetic()
+        return self._ds_info(d)
+
+    @command("Kinetic: remove data sets (and their difference maps).",
+             {"datasets": ("array", "data sets (ids, names or files); 'all' for all")})
+    def kinetic_remove_data(self, datasets):
+        if datasets == "all" or datasets == ["all"]:
+            ids = list(self.kin["datasets"])
+        else:
+            ids = [self._ds(s)["id"] for s in ([datasets] if isinstance(datasets, (str, int)) else datasets)]
+        for i in ids:
+            for x in [x for x in self.maps.values() if getattr(x, "kin_ds", None) == i]:
+                self.close_map(x.id)
+            self.kin["datasets"].pop(i, None)
+        if self.kin["reference"] not in self.kin["datasets"]:
+            self.kin["reference"] = None
+        self.push_kinetic()
+        return [self._ds_info(d) for d in self._datasets()]
+
+    @command("Kinetic: options of the difference maps and the series. phase_model: the molecule whose phases (fitted to "
+             "the reference data) carry the maps (default: the active one). weight: W_InVa (inverse variance), W_Q or "
+             "none. solvent: bulk-solvent term in the scaler. level: series contour in noise SD. radius: trace sphere (Å).",
+             {"phase_model": ("integer", "molecule id"), "weight": ("string", "W_InVa, W_Q or none"),
+              "d_min": ("number", "resolution cut-off (Å); 0 for all data"), "solvent": ("boolean", ""),
+              "level": ("number", "series level in noise SD"), "radius": ("number", "trace sphere radius (Å)"),
+              "fit": ("string", f"trace fit: {', '.join(FITS)}"),
+              "trace_source": ("string", "traces from the delay series or from the kinetic run")})
+    def kinetic_options(self, phase_model=None, weight=None, d_min=None, solvent=None, level=None, radius=None, fit=None,
+                        trace_source=None):
+        k = self.kin
+        if trace_source is not None:
+            if trace_source not in ("series", "run"):
+                raise ValueError("trace_source must be series or run")
+            k["trace_source"] = trace_source
+        if phase_model is not None:
+            self.mol(int(phase_model))
+            k["phase_model"] = int(phase_model)
+        if weight is not None:
+            if weight not in WEIGHTS:
+                raise ValueError(f"weight must be one of {', '.join(WEIGHTS)}")
+            k["weight"] = weight
+        if d_min is not None:
+            k["d_min"] = float(d_min) or None
+        if solvent is not None:
+            k["solvent"] = bool(solvent)
+        if radius is not None:
+            k["radius"] = max(0.05, float(radius))
+        if fit is not None:
+            if fit not in FITS:
+                raise ValueError(f"fit must be one of {', '.join(FITS)}")
+            k["fit"] = fit
+        if level is not None:
+            k["level"] = max(0.1, float(level))
+            self._apply_level()
+            run = k["run"]
+            if run and run["map"] in self.maps:
+                x = self.maps[run["map"]]
+                x.level_sigma = k["level"] * x.noise / x.rms
+            self.push_maps()
+        self.push_kinetic()
+        return {key: k[key] for key in ("phase_model", "weight", "d_min", "solvent", "level", "radius", "fit")}
+
+    # ---------------------------------------------------------------- difference maps
+    @command("Kinetic: difference maps of the used data sets against the reference with TorchRef (as "
+             "torchref.difference-map, no light model), on the phase model's phases. Runs in the background; maps "
+             "appear one by one as the delay series (cached: unchanged inputs are not computed again). wait=true "
+             "returns when all are done.",
+             {"datasets": ("array", "data sets (default: all used ones except the reference)"),
+              "wait": ("boolean", "return only when done")})
+    def kinetic_difference_maps(self, datasets=None, wait=False):
+        k = self.kin
+        if self._kin_thread is not None and self._kin_thread.is_alive():
+            raise ValueError("difference maps are being computed; wait or cancel (kinetic_cancel)")
+        if k["reference"] not in k["datasets"]:
+            raise ValueError("no reference data set: choose the dark (kinetic_set_data reference=true)")
+        ref = k["datasets"][k["reference"]]
+        todo = [self._ds(s) for s in datasets] if datasets else [d for d in self._datasets() if d["use"] and d is not ref]
+        todo = [d for d in todo if d is not ref]
+        if not todo:
+            raise ValueError("no data sets besides the reference")
+        mol = self.mol(k["phase_model"]) if k["phase_model"] in self.molecules else self.mol()
+        k["phase_model"] = mol.id
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic")
+        os.makedirs(cache, exist_ok=True)
+        model_path = os.path.join(cache, f"phase_model_{mol.id}.pdb")
+        mol.write(model_path)
+        model_digest = _digest(model_path)
+        final = os.path.join(cache, f"phase_model_{model_digest[:12]}.pdb")
+        os.replace(model_path, final)
+        try:
+            import torchref
+            tr_version = getattr(torchref, "__version__", "")
+        except Exception:
+            tr_version = ""
+        job = {"total": len(todo), "done": 0, "cached": 0, "failed": [], "current": None, "started": time.time(),
+               "cancel": False, "running": True, "message": ""}
+        k["job"] = job
+        opts = dict(weight=k["weight"], d_min=k["d_min"], solvent=k["solvent"], cifs=list(self.cif_paths))
+        cif_digests = [_digest(c) for c in opts["cifs"] if os.path.exists(c)]
+        ref_digest = _digest(ref["path"])
+
+        def run():
+            for d in todo:
+                if job["cancel"]:
+                    break
+                job["current"] = d["name"]
+                self.push_kinetic()
+                try:
+                    key = hashlib.sha1(json.dumps({
+                        "v": CACHE_VERSION, "torchref": tr_version, "ref": ref_digest, "ref_cols": ref["columns"],
+                        "data": _digest(d["path"]), "cols": d["columns"], "model": model_digest, "cif": cif_digests,
+                        "d_min": opts["d_min"], "solvent": opts["solvent"]}, sort_keys=True).encode()).hexdigest()[:20]
+                    out = os.path.join(cache, key, "difference_map.mtz")
+                    if os.path.exists(out):
+                        job["cached"] += 1
+                    else:
+                        os.makedirs(os.path.dirname(out), exist_ok=True)
+                        r = compute_difference(ref["path"], ref["columns"], d["path"], d["columns"], final, opts["cifs"],
+                                               opts["d_min"], opts["solvent"], out)
+                        with open(os.path.join(os.path.dirname(out), "inputs.json"), "w") as fh:
+                            json.dump({"reference": self._origin(ref["path"]), "reference_columns": ref["columns"],
+                                       "data": self._origin(d["path"]), "columns": d["columns"],
+                                       "phase_model": final, "dictionaries": opts["cifs"], "d_min": opts["d_min"],
+                                       "bulk_solvent": opts["solvent"], "torchref": tr_version, **r}, fh, indent=1)
+                    self._add_series_map(d, out, opts["weight"])
+                except Exception as e:
+                    job["failed"].append(f"{d['name']}: {type(e).__name__}: {e}")
+                job["done"] += 1
+                self.push_kinetic()
+            job["running"] = False
+            job["current"] = None
+            took = time.time() - job["started"]
+            job["message"] = (f"{job['done'] - len(job['failed'])} of {job['total']} difference maps "
+                              f"({job['cached']} from the cache) in {took:.0f} s"
+                              + (" (cancelled)" if job["cancel"] else "")
+                              + (f"; failed: {'; '.join(job['failed'])}" if job["failed"] else ""))
+            with self.lock:
+                self._apply_level()
+                series = self._series()
+                if series and not any(x.visible for x in series):
+                    self.kin["index"] = 0
+                    self._show_index(series, 0)
+                self.push_maps()
+            self.push_kinetic()
+            self.say("kinetic: " + job["message"])
+
+        self._kin_thread = threading.Thread(target=run, daemon=True, name="kinetic-difference-maps")
+        self._kin_thread.start()
+        self.say(f"kinetic: difference maps of {len(todo)} data sets against {ref['name']} "
+                 f"(phases of {mol.name}, {opts['weight']}, bulk solvent {'on' if opts['solvent'] else 'off'})")
+        if wait:
+            self.lock.release()              # commands run under the session lock; the worker needs it per map
+            try:
+                self._kin_thread.join()
+            finally:
+                self.lock.acquire()
+            return self.kinetic_state()
+        return {"started": len(todo), "reference": ref["name"]}
+
+    @command("Kinetic: stop computing difference maps after the current data set.", {})
+    def kinetic_cancel(self):
+        if self.kin["job"]:
+            self.kin["job"]["cancel"] = True
+        return "ok"
+
+    def _series_name(self, d):
+        return f"Δ {fmt_delay(d['delay'])} · {d['name']}" if d["delay"] is not None else f"Δ {d['name']}"
+
+    def _add_series_map(self, d, mtz_path, weight):
+        mtz = gemmi.read_mtz_file(mtz_path)
+        f = "dF" if weight == "none" else f"dF*{weight}"
+        sig = "SIGdF" if weight == "none" else f"SIGdF*{weight}"
+        x = XMap.from_mtz(mtz, f, "PHDELWT", "diff", self._series_name(d), os.path.basename(d["path"]),
+                          self.sample_rate)
+        x.path = mtz_path
+        x.kin_ds = d["id"]
+        x.series = True
+        x.noise = _rms_estimate(mtz, sig)
+        x.sig = sig
+        x.visible = False
+        with self.lock:
+            for old in [o for o in self.maps.values() if getattr(o, "kin_ds", None) == d["id"]]:
+                x.visible = old.visible
+                x.radius = old.radius
+                self.maps.pop(old.id)
+                if self.diff_map == old.id:
+                    self.diff_map = x.id
+                if self.refinement_map == old.id:
+                    self.refinement_map = None
+            self.maps[x.id] = x
+            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            self.push_maps()
+
+    def _apply_level(self):
+        for x in self._series():
+            if x.rms and x.noise:
+                x.level_sigma = self.kin["level"] * x.noise / x.rms
+
+    def _show_index(self, series, i):
+        for j, x in enumerate(series):
+            x.visible = j == i
+
+    # ---------------------------------------------------------------- series
+    @command("Kinetic: show one map of the delay series (the others of the series are hidden): by index, by a step "
+             "from the current one (+1 / -1), or the one nearest a delay. level sets the series contour in noise SD.",
+             {"index": ("integer", "0-based position in the series (sorted by delay)"),
+              "step": ("integer", "+1 next delay, -1 previous"), "delay": ("string", "nearest to this delay"),
+              "level": ("number", "contour in noise SD for every map of the series")}, view_only=True)
+    def kinetic_series(self, index=None, step=None, delay=None, level=None):
+        series = self._series()
+        if not series:
+            raise ValueError("no difference maps yet (kinetic_difference_maps)")
+        cur = self._current(series) or 0
+        if index is not None:
+            i = int(index)
+        elif step is not None:
+            i = cur + int(step)
+        elif delay is not None:
+            t = parse_delay(delay)
+            ds = [self.kin["datasets"][x.kin_ds]["delay"] for x in series]
+            i = int(np.argmin([abs((v if v is not None else 1e30) - t) for v in ds]))
+        else:
+            i = cur
+        i = min(max(i, 0), len(series) - 1)
+        if level is not None:
+            self.kin["level"] = max(0.1, float(level))
+        self.kin["index"] = i
+        self._apply_level()
+        self._show_index(series, i)
+        run = self.kin["run"]
+        if run and run["map"] in self.maps:      # one difference map at a time: the series' replaces the run's
+            self.maps[run["map"]].visible = False
+        self.push_maps()
+        self.push_kinetic()
+        x = series[i]
+        d = self.kin["datasets"][x.kin_ds]
+        return {"index": i, "of": len(series), "map": x.id, "name": d["name"], "delay": d["delay"],
+                "delay_text": fmt_delay(d["delay"]), "level_noise_sd": self.kin["level"],
+                "level_abs": self.kin["level"] * x.noise}
+
+    # ---------------------------------------------------------------- traces
+    @command("Kinetic: trace of a site over the delay series: the mean of every series map in a sphere at an atom (or "
+             "the centroid of several, or x/y/z), in noise SD of each map, with the error of that sphere mean, and a fit "
+             "(step: error-function rise; decay: exponential plus plateau; rise_decay: both).",
+             {"atom": ("string", "atom spec, or a list of specs for their centroid"), "x": ("number", ""),
+              "y": ("number", ""), "z": ("number", ""), "offset": ("array", "[dx, dy, dz] Å added to the point"),
+              "radius": ("number", "sphere radius in Å (default: the Kinetic tab's)"),
+              "fit": ("string", f"{', '.join(FITS)} (default: the Kinetic tab's)"),
+              "t_min": ("string", "only delays from this one (number in ps or text)"),
+              "t_max": ("string", "only delays up to this one"), "mol": ("integer", "molecule of the atom spec"),
+              "source": ("string", "series (the difference maps of the data sets) or run (the kinetic run's observed "
+                                   "and model differences; default: the run when one is open and there is no series)")},
+             view_only=True)
+    def kinetic_trace(self, atom=None, x=None, y=None, z=None, offset=None, radius=None, fit=None, t_min=None,
+                      t_max=None, mol=None, source=None):
+        if source is not None:
+            if source not in ("series", "run"):
+                raise ValueError("source must be series or run")
+            self.kin["trace_source"] = source
+        source = self._trace_source()
+        series = self._series()
+        if source == "series" and not series:
+            raise ValueError("no difference maps yet (kinetic_difference_maps)")
+        if source == "run" and not self.kin["run"]:
+            raise ValueError("no kinetic run open (kinetic_open_run)")
+        if atom is not None:
+            p = np.asarray(self.point(atom, mol), float)
+            label = atom if isinstance(atom, str) else " + ".join(map(str, atom))
+        elif None not in (x, y, z):
+            p = np.array([float(x), float(y), float(z)])
+            label = f"({p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f})"
+        else:
+            raise ValueError("give an atom (or atoms) or x, y, z")
+        if offset:
+            p = p + np.asarray([float(v) for v in offset])
+            label += f" + [{', '.join(f'{float(v):g}' for v in offset)}] Å"
+        r = float(radius) if radius is not None else self.kin["radius"]
+        model = fit or self.kin["fit"]
+        if model not in FITS:
+            raise ValueError(f"fit must be one of {', '.join(FITS)}")
+        lo, hi = parse_delay(t_min), parse_delay(t_max)
+        rows = []
+        if source == "run":
+            rows = self._run_trace(p, r, lo, hi)
+        for xm in (series if source == "series" else []):
+            d = self.kin["datasets"][xm.kin_ds]
+            if d["delay"] is None or (lo is not None and d["delay"] < lo) or (hi is not None and d["delay"] > hi):
+                continue
+            v = sphere_mean(xm, p, r)
+            mtz = gemmi.read_mtz_file(xm.path)
+            e = sphere_noise(mtz, xm.sig, r)
+            rows.append({"dataset": d["id"], "name": d["name"], "delay": d["delay"], "value": v / xm.noise,
+                         "error": e / xm.noise, "map": xm.id})
+        if not rows:
+            raise ValueError("no series maps with a delay in that range")
+        out = {"label": label, "xyz": [round(float(v), 3) for v in p], "radius": r, "points": rows, "fit": None,
+               "source": source, "units": "noise SD of each map (sphere mean / map noise rms)"}
+        if source == "run":
+            out["run"] = self.kin["run"]["name"]
+            out["units"] = "noise SD of each observed map; the model's value in the same units"
+        fitted = rows
+        if source == "run":          # experiments have their own activation: the fit takes the one with most delays
+            exps = [q["experiment"] for q in rows]
+            main = max(set(exps), key=exps.count)
+            fitted = [q for q in rows if q["experiment"] == main]
+            for q in rows:
+                q["fitted"] = q["experiment"] == main
+            out["fit_experiment"] = main
+        if model != "none":
+            try:
+                out["fit"] = fit_trace([q["delay"] for q in fitted], [q["value"] for q in fitted],
+                                       [q["error"] for q in fitted], model)
+            except ValueError as e:
+                out["fit_error"] = str(e)
+        self.kin["trace"] = out
+        self.push_kinetic()
+        if out["fit"]:
+            f = out["fit"]
+            parts = []
+            for name, v in f["params"].items():
+                if not v.get("fixed"):
+                    parts.append(f"{name} {fmt_delay(v['value']) if name in ('t0', 'width', 'tau') else format(v['value'], '.3g')}")
+            self.say(f"kinetic trace {label} (r {r:g} Å): {model} {', '.join(parts)}; χ²/dof {f['chi2_per_dof']:.2f}")
+        return out
+
+    # ---------------------------------------------------------------- kinetic runs
+    def _trace_source(self):
+        src = self.kin["trace_source"]
+        if src == "run" and self.kin["run"]:
+            return "run"
+        if src == "series" and self._series():
+            return "series"
+        return "run" if self.kin["run"] and not self._series() else "series"
+
+    @command("Kinetic: open a kinetic refinement run (a folder with history.json, predictions.npz, dark.pdb and "
+             "species_<X>.pdb, as kinetic_refine.py writes it): its models, scheme, time constants, activations and the "
+             "populations of every data set, and per data set the observed difference (light - its dark), the model's "
+             "predicted difference and the residual, on the dark model's phases (TorchRef structure factors of "
+             "dark.pdb; exact for a model without bulk solvent), weighted by TorchRef's inverse-variance weight or not.",
+             {"path": ("string", "run folder (local, host:/path or a named remote)")})
+    def kinetic_open_run(self, path):
+        import posixpath
+
+        rem = self.remotes.resolve(path)
+        if rem:
+            host, port, rpath = rem
+            from .remote import spec as remote_spec
+            folder = self.remotes.listdir(host, rpath, port)["path"].rstrip("/")
+            def get(name, required=True):
+                p = posixpath.normpath(posixpath.join(folder, name))
+                try:
+                    return self.remotes.fetch(remote_spec(host, p, port))
+                except Exception:
+                    if required:
+                        raise ValueError(f"no {name} in {path}")
+                    return None
+            origin = remote_spec(host, folder, port)
+        else:
+            folder = os.path.abspath(self._path(path))
+            def get(name, required=True):
+                p = os.path.normpath(os.path.join(folder, name))
+                if not os.path.exists(p):
+                    if required:
+                        raise ValueError(f"no {name} in {folder}")
+                    return None
+                return p
+            origin = folder
+        with open(get("history.json")) as fh:
+            hist = json.load(fh)
+        pred_path = get("predictions.npz")
+        pred = np.load(pred_path)
+        score_path = get("score.json", required=False)
+        inputs_path = get("../data/inputs.json", required=False)
+        species = list(hist.get("species") or [])
+        last = (hist.get("history") or [{}])[-1]
+        name = os.path.basename(str(origin).rstrip("/"))
+        # models: dark and every species (only the dark shown)
+        dark_local = get("dark.pdb")
+        if self.kin["run"]:
+            self.kinetic_close_run()
+        models = {"dark": self.load_model(dark_local, name=f"{name}: dark")["mol"]}
+        for sp in species:
+            p = get(f"species_{sp}.pdb", required=False)
+            if p:
+                mid = self.load_model(p, name=f"{name}: species {sp}")["mol"]
+                self.set_molecule(mid, visible=False)
+                models[sp] = mid
+        self.set_active_molecule(models["dark"])
+        # delays: a Kinetic data set of the same name, else the run's inputs.json (scan states), else the key's name
+        delays = {}
+        if inputs_path:
+            with open(inputs_path) as fh:
+                inp = json.load(fh)
+            for st in inp.get("states", []):
+                if st.get("delay_median_fs") is not None:
+                    delays[st["state"]] = float(st["delay_median_fs"]) / 1000
+        keys = [str(k) for k in pred["keys"]]
+        groups = hist.get("groups") or {}
+        exp_of = {k: e for e, ks in groups.items() for k in ks}
+        dark_of = {k: ks[0] for e, ks in groups.items() for k in ks}
+        score = {}
+        if score_path:
+            with open(score_path) as fh:
+                score = (json.load(fh).get("sets") or {}).get("refined") or {}
+        hkl = np.asarray(pred["hkl"], dtype=np.int32)
+        st = gemmi.read_structure(dark_local)
+        st.setup_entities()
+        cell, sg = st.cell, st.find_spacegroup() or gemmi.SpaceGroup("P 1")
+        d = 1 / np.sqrt(cell.calculate_1_d2_array(hkl))
+        phases = model_phases(dark_local, list(self.cif_paths), hkl, float(d.min()))
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic", "run_" + _digest(pred_path)[:16])
+        os.makedirs(cache, exist_ok=True)
+        weight = "none" if self.kin["weight"] == "none" else "W_InVa"
+        index = {k: i for i, k in enumerate(keys)}
+        rows = []
+        for k in keys:
+            if k not in dark_of or dark_of[k] == k:
+                continue                              # the darks themselves
+            i, j = index[k], index[dark_of[k]]
+            obs = pred["f_obs"][i] - pred["f_obs"][j]
+            mod = pred["model"][i] - pred["model"][j]
+            sig = np.sqrt(pred["sigma"][i] ** 2 + pred["sigma"][j] ** 2)
+            ok = np.isfinite(obs) & np.isfinite(mod) & np.isfinite(sig) & (sig > 0)
+            expl = {}
+            for part in ("work", "free"):
+                m = ok & pred[part][i] & pred[part][j] if part in pred.files else ok
+                xo, xr, n = ((obs[m] / sig[m]) ** 2).sum(), (((obs[m] - mod[m]) / sig[m]) ** 2).sum(), int(m.sum())
+                expl[part] = float((xo - xr) / (xo - n)) if xo > n else None
+            out = os.path.join(cache, f"{k}.mtz")
+            write_run_mtz(out, cell, sg, hkl[ok], obs[ok], mod[ok], sig[ok], phases[ok])
+            delay = next((dd["delay"] for dd in self.kin["datasets"].values() if dd["name"] == k), None)
+            if delay is None:
+                delay = delays.get(k, _pair_delay(k))
+            if delay is None:
+                delay = delay_from_name(k)
+            sc = score.get(k) or {}
+            rows.append({"key": k, "experiment": exp_of.get(k), "dark": dark_of[k], "delay": delay,
+                         "fractions": [float(v) for v in pred["fractions"][i]], "explained": expl, "mtz": out,
+                         "x2": (sc.get("work") or {}).get("X")})
+        rows.sort(key=lambda q: (q["delay"] is None, q["delay"] or 0, q["key"]))
+        self.kin["run"] = {"name": name, "path": origin, "species": species, "scheme": (hist.get("args") or {}).get("scheme"),
+                           "tau_ps": last.get("tau_ps") or {}, "activation": last.get("activation") or {},
+                           "round": last.get("label"), "models": models, "keys": rows, "index": 0,
+                           "view": "observed", "weight": weight, "map": None}
+        self.kinetic_run_show(index=0)
+        self.say(f"kinetic run {name}: {', '.join(species)} ({self.kin['run']['scheme']}), "
+                 + ", ".join(f"τ {k_} {fmt_delay(v)}" for k_, v in (last.get("tau_ps") or {}).items())
+                 + f"; {len(rows)} data sets")
+        return self._run_info()
+
+    @command("Kinetic: show one data set of the open kinetic run: its observed difference, the model's predicted "
+             "difference or the residual (observed - model), by index, step or nearest delay.",
+             {"index": ("integer", "0-based, sorted by delay"), "step": ("integer", "+1 / -1"),
+              "delay": ("string", "nearest to this delay"), "key": ("string", "data set name in the run"),
+              "view": ("string", "observed, model or residual")}, view_only=True)
+    def kinetic_run_show(self, index=None, step=None, delay=None, key=None, view=None):
+        run = self.kin["run"]
+        if not run:
+            raise ValueError("no kinetic run open (kinetic_open_run)")
+        rows = run["keys"]
+        if not rows:
+            raise ValueError("the run has no light data sets")
+        i = run["index"]
+        if key is not None:
+            i = next((n for n, q in enumerate(rows) if q["key"] == key), None)
+            if i is None:
+                raise ValueError(f"no data set {key} in the run")
+        elif index is not None:
+            i = int(index)
+        elif step is not None:
+            i = (i + int(step)) % len(rows)
+        elif delay is not None:
+            t = parse_delay(delay)
+            i = int(np.argmin([abs((q["delay"] if q["delay"] is not None else 1e30) - t) for q in rows]))
+        i = min(max(i, 0), len(rows) - 1)
+        if view is not None:
+            if view not in ("observed", "model", "residual"):
+                raise ValueError("view must be observed, model or residual")
+            run["view"] = view
+        run["index"] = i
+        q = rows[i]
+        col = {"observed": "dF_obs", "model": "dF_model", "residual": "dF_resid"}[run["view"]]
+        w = "" if run["weight"] == "none" else "*W_InVa"
+        mtz = gemmi.read_mtz_file(q["mtz"])
+        label = f"{run['name']}: {run['view']} · {fmt_delay(q['delay'])} {q['key']}"
+        x = XMap.from_mtz(mtz, col + w, "PHI", "diff", label, os.path.basename(q["mtz"]), self.sample_rate)
+        x.path = q["mtz"]
+        x.noise = _rms_estimate(mtz, "SIGdF" + w)
+        x.sig = "SIGdF" + w
+        x.kin_run = True
+        x.visible = True
+        with self.lock:
+            old = self.maps.get(run["map"]) if run["map"] is not None else None
+            if old is not None:
+                x.visible, x.radius = old.visible or True, old.radius
+                self.maps.pop(old.id)
+                if self.diff_map == old.id:
+                    self.diff_map = x.id
+            self.maps[x.id] = x
+            run["map"] = x.id
+            x.level_sigma = self.kin["level"] * x.noise / x.rms if x.rms else x.level_sigma
+            for sm in self._series():          # one difference map at a time: the run's replaces the series'
+                sm.visible = False
+        self.push_maps()
+        self.push_kinetic()
+        return {"index": i, "of": len(rows), "key": q["key"], "delay": q["delay"], "view": run["view"], "map": x.id,
+                "fractions": q["fractions"], "explained": q["explained"]}
+
+    @command("Kinetic: close the open kinetic run (its map; its models stay open).", {})
+    def kinetic_close_run(self):
+        run = self.kin["run"]
+        if run and run["map"] in self.maps:
+            self.close_map(run["map"])
+        self.kin["run"] = None
+        self.push_kinetic()
+        return "ok"
+
+    def _run_info(self):
+        run = self.kin["run"]
+        if not run:
+            return None
+        return {k: run[k] for k in ("name", "path", "species", "scheme", "tau_ps", "activation", "round", "models",
+                                    "index", "view", "weight", "map")} | {
+            "keys": [{k: q[k] for k in ("key", "experiment", "delay", "fractions", "explained")} | {
+                "label": fmt_delay(q["delay"])} for q in run["keys"]]}
+
+    def _run_trace(self, p, r, lo, hi):
+        """Observed and model sphere means at p for every data set of the run, in noise SD of the observed map."""
+        run = self.kin["run"]
+        w = "" if run["weight"] == "none" else "*W_InVa"
+        rows = []
+        for q in run["keys"]:
+            if q["delay"] is None or (lo is not None and q["delay"] < lo) or (hi is not None and q["delay"] > hi):
+                continue
+            mtz = gemmi.read_mtz_file(q["mtz"])
+            noise = _rms_estimate(mtz, "SIGdF" + w)
+            vals = {}
+            for view, col in (("value", "dF_obs"), ("model", "dF_model")):
+                xm = XMap.from_mtz(mtz, col + w, "PHI", "diff", view, "", self.sample_rate)
+                vals[view] = sphere_mean(xm, p, r) / noise
+            rows.append({"name": q["key"], "delay": q["delay"], "value": vals["value"], "model": vals["model"],
+                         "error": sphere_noise(mtz, "SIGdF" + w, r) / noise, "experiment": q["experiment"],
+                         "run_index": run["keys"].index(q)})
+        return rows
+
+    # ---------------------------------------------------------------- manifests
+    def _kinetic_from_manifest(self, k, R, errors):
+        """The manifest's "kinetic" block: data sets, reference, phase model, options; compute (default true)."""
+        ds = k.get("datasets") or []
+        ref_name = None
+        if ds:
+            paths = [R(e["path"]) for e in ds]
+            res = self.kinetic_add_data(paths, delays=[e.get("delay") for e in ds], names=[e.get("name") for e in ds],
+                                        columns=k.get("columns"))
+            errors += [f"kinetic data set {m}" for m in res["errors"]]
+            for e in ds:
+                if e.get("reference") or e.get("use") is False or e.get("columns"):
+                    try:
+                        d = self._ds(R(e["path"]))
+                    except ValueError:
+                        continue
+                    if e.get("columns"):
+                        d["columns"] = e["columns"].replace(",", "/")
+                    if e.get("use") is False:
+                        d["use"] = False
+                    if e.get("reference"):
+                        ref_name = d["id"]
+        if k.get("reference") is not None:
+            try:
+                ref_name = self._ds(R(k["reference"]) if "/" in str(k["reference"]) else k["reference"])["id"]
+            except ValueError as e:
+                errors.append(f"kinetic reference: {e}")
+        if ref_name is not None:
+            self.kin["reference"] = ref_name
+        pm = k.get("phase_model")
+        if pm is not None:
+            m = next((m for m in self.molecules.values() if m.name == pm), None)
+            if m is None:
+                p = R(pm)
+                m = next((m for m in self.molecules.values() if p in (m.path, self._origin(m.path))), None)
+                if m is None:
+                    m = self.molecules[self.load_model(p)["mol"]]
+            self.kin["phase_model"] = m.id
+        opts = {key: k[key] for key in ("weight", "d_min", "solvent", "level", "radius", "fit") if key in k}
+        if opts:
+            self.kinetic_options(**opts)
+        if k.get("run"):
+            try:
+                self.kinetic_open_run(R(k["run"]))
+            except Exception as e:
+                errors.append(f"kinetic run {k['run']}: {type(e).__name__}: {e}")
+        self.push_kinetic()
+        if k.get("compute", True) and self.kin["reference"] in self.kin["datasets"] and len(self.kin["datasets"]) > 1:
+            if self.kin["phase_model"] is None and not self.molecules:
+                errors.append("kinetic: no model for the phases; difference maps not computed")
+            else:
+                self.kinetic_difference_maps()
+
+    def _kinetic_to_manifest(self, rel):
+        k = self.kin
+        if not k["datasets"] and not k["run"]:
+            return None
+        out = {"datasets": [], "weight": k["weight"], "solvent": k["solvent"], "level": k["level"],
+               "radius": k["radius"], "fit": k["fit"]}
+        if k["d_min"]:
+            out["d_min"] = k["d_min"]
+        for d in self._datasets():
+            e = {"path": rel(d["path"]), "name": d["name"], "delay": d["delay"], "columns": d["columns"]}
+            if d["id"] == k["reference"]:
+                e["reference"] = True
+            if not d["use"]:
+                e["use"] = False
+            out["datasets"].append(e)
+        if k["phase_model"] in self.molecules:
+            out["phase_model"] = self.molecules[k["phase_model"]].name
+        if k["run"]:
+            out["run"] = rel(k["run"]["path"])
+        return out

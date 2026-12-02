@@ -21,15 +21,8 @@ from .maps import XMap, detect_columns, check_columns, guess_kind, label_tells_k
 from .model import BondOrders, Molecule
 from .remote import Remotes, RemoteError, spec as remote_spec
 
-COMMANDS: dict[str, dict] = {}
-
-
-def command(desc, params=None, view_only=False):
-    """Register a Session method as a command. params: {name: (json_type, description)}."""
-    def deco(fn):
-        COMMANDS[fn.__name__] = {"fn": fn, "desc": desc, "params": params or {}, "view_only": view_only}
-        return fn
-    return deco
+from .commands import COMMANDS, command  # noqa: E402,F401  (COMMANDS is imported from here by the server)
+from .kinetic import KineticMixin  # noqa: E402
 
 
 RES = {"chain": ("string", "chain id"), "resseq": ("integer", "residue number")}
@@ -41,7 +34,7 @@ ATOM_SPEC = ("atom spec: 'A/85 CA', 'A/85 LYS CA:B' (altloc B), '2#A/85 SG' (mol
 MAPS = {"maps": ("array", "map ids (default: the visible maps)")}
 UI_FILE = os.path.expanduser("~/.moorlight/ui.json")      # viewer preferences of this user (all data, all viewers)
 DEFAULT_QUICK_TOOLS = ["refine_triple", "refine_zone", "rotamers", "flip", "btn-water"]
-RIBBON_TABS = ("file", "build", "refine", "figure")
+RIBBON_TABS = ("file", "build", "refine", "figure", "kinetic")
 
 
 def parse_atom_spec(spec):
@@ -118,7 +111,7 @@ def _looks_like_difference_map(path, ccp4):
     return abs(float(a.mean())) < 0.1 * sd and a.min() < -0.5 * a.max() and a.max() > 3.5 * sd and a.min() < -3.5 * sd
 
 
-class Session:
+class Session(KineticMixin):
     def __init__(self, workdir=None, sample_rate=3.0, remotes=None):
         self.workdir = workdir or os.getcwd()
         self.sample_rate = sample_rate
@@ -163,6 +156,7 @@ class Session:
         self._data_cols = {}             # MTZ path -> observed-data columns ('F/SIGF', ...) or None
         self.remotes.progress = lambda text: self.broadcast({"type": "status", "text": text})
         self.remotes.note = self.say
+        self._kinetic_init()
 
     # ------------------------------------------------------------ plumbing
     def say(self, text):
@@ -1068,6 +1062,11 @@ class Session:
                     self.set_refinement_options(space=ref["space"])
             except Exception as ex:
                 errors.append(f"refinement: {ex}")
+            if man.get("kinetic"):
+                try:
+                    self._kinetic_from_manifest(man["kinetic"], R, errors)
+                except Exception as ex:
+                    errors.append(f"kinetic: {type(ex).__name__}: {ex}")
         title = man.get("title") or os.path.basename(where)
         self.session_title = man.get("title") or self.session_title
         out = {"title": title, "models": done["models"], "maps": done["maps"], "already_open": kept, "errors": errors,
@@ -1138,7 +1137,7 @@ class Session:
                 e["active"] = True
             out["models"].append(e)
         for x in self.maps.values():
-            if not getattr(x, "path", None):
+            if not getattr(x, "path", None) or x.series or getattr(x, "kin_run", False):   # Kinetic tab: its data sets and run are saved instead
                 continue
             e = {"path": rel(x.path), "name": x.name, "kind": x.kind, "visible": bool(x.visible),
                  "level_sigma": round(float(x.level_sigma), 6), "radius": x.radius, "color": x.color}
@@ -1161,6 +1160,9 @@ class Session:
             out["refinement"]["data"] = rel(self.data_file)
             if self.data_file_columns:
                 out["refinement"]["columns"] = self.data_file_columns
+        kin = self._kinetic_to_manifest(rel)
+        if kin:
+            out["kinetic"] = kin
         if self.tour["stops"]:
             out["tour"] = {"title": self.tour["title"], "stops": self.tour["stops"]}
             if tour_start is not None:

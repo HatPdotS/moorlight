@@ -219,3 +219,26 @@ body.preview #labels { display: none; }
   #topbar .brand { display: none; }
 }
 #ribbon button, #qat button, #ribbon-tabs button { white-space: nowrap; }
+
+/* Kinetic tab */
+.kin-row { gap: 4px; }
+.kin-row .kin-name { flex: 1; min-width: 60px; }
+.kin-row .kin-delay { width: 74px; text-align: right; }
+.kin-row .kin-map { width: 1.1em; text-align: center; color: #4fd0ff; cursor: pointer; }
+.kin-row.kin-ref .kin-name { color: var(--accent); }
+.kin-row button { padding: 1px 6px; }
+.kin-more { cursor: pointer; padding: 3px 0; }
+#kin-job { min-height: 1.3em; white-space: pre-wrap; }
+#kin-current { font-variant-numeric: tabular-nums; }
+#kin-plot svg { display: block; margin: 4px 0; }
+#kin-fitres { white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+.kp-grid { stroke: #2a2d34; stroke-width: 1; }
+.kp-axis { stroke: #555a64; stroke-width: 1; }
+.kp-zero { stroke: #6b7080; stroke-width: 1; stroke-dasharray: 3 3; }
+.kp-tick, .kp-label { fill: var(--muted); font-size: 10px; }
+.kp-pt line { stroke-width: 1.2; }
+.kp-pt[data-key] { cursor: pointer; }
+.kp-pt.on circle { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+#kin-pop svg { display: block; margin: 4px 0 0; }
+#kin-run-sum, #kin-run-cur { white-space: pre-wrap; font-variant-numeric: tabular-nums; margin: 2px 0; }
+#kin-run-view button[aria-pressed="true"] { background: #4a3f12; border-color: var(--accent); color: #fff; }

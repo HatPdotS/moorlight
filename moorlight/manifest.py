@@ -31,6 +31,15 @@ Fields (all optional except a path per entry):
 - ``refinement``: ``space`` (reciprocal / real), ``data`` (MTZ with observed data for reciprocal space) and
   ``columns`` (e.g. ``Fo_dark,SIGFo_dark``; needed when that MTZ holds several data sets). Without ``data``, an MTZ of
   the maps with exactly one observed data set is used; files with several (dark and light) are never guessed.
+- ``kinetic``: data sets along a delay axis for the Kinetic tab. ``datasets``: list of ``path`` (MTZ with observed
+  F/SIGF or I/SIGI), ``delay`` (number in ps, or text such as ``"3.5 ps"``, ``"500 fs"``, ``"2 ns"``; default: read
+  from the file name), ``name``, ``reference`` (true for the dark), ``use`` (false: not used), ``columns``
+  (``F/SIGF`` when a file holds several sets). ``phase_model``: the name of a model of this manifest (or a path) whose
+  phases carry the difference maps. ``weight`` (``W_InVa``, ``W_Q`` or ``none``), ``solvent`` (bulk-solvent term in
+  the scaler, default true), ``d_min``, ``level`` (series contour in noise SD), ``radius`` (trace sphere, Å), ``fit``
+  (``step``, ``decay``, ``rise_decay`` or ``none``), ``compute`` (default true: the difference maps are computed with
+  TorchRef when the session opens, from the cache when the inputs are unchanged). Only the MTZs and the model are
+  needed; Moorlight makes the difference maps itself.
 - ``tour``: ``title``, ``stops`` and ``start`` (the stop it opens on; without it, the manifest opens on ``view``).
   A stop is ``{"name", "text", "view"}``; ``view`` holds ``center``/``zoom``/``orient``/``slab`` and optionally
   ``maps`` / ``molecules`` lists of ``{"name", "visible", "level_sigma", ...}`` (with a ``maps`` list, maps not in it are
@@ -172,6 +181,23 @@ class Manifest:
         tour["stops"].append({"name": name, "text": text, "view": view})
         return self
 
+    def dataset(self, path, delay=None, name=None, reference=None, use=None, columns=None):
+        """A data set of the Kinetic tab (see the module doc, ``kinetic``)."""
+        k = self.data.setdefault("kinetic", {"datasets": []})
+        k["datasets"].append(_clean(path=path, delay=delay, name=name, reference=reference, use=use, columns=columns))
+        return self
+
+    def kinetic(self, phase_model=None, weight=None, solvent=None, d_min=None, level=None, radius=None, fit=None,
+                compute=None):
+        """Options of the Kinetic tab: the model (name given to model()) whose phases carry the difference maps, the
+        weight, bulk solvent, resolution, series level (noise SD), trace sphere and fit, and whether to compute."""
+        if weight not in (None, "W_InVa", "W_Q", "none"):
+            raise ValueError("weight must be W_InVa, W_Q or none")
+        k = self.data.setdefault("kinetic", {"datasets": []})
+        k.update(_clean(phase_model=phase_model, weight=weight, solvent=solvent, d_min=d_min, level=level,
+                        radius=radius, fit=fit, compute=compute))
+        return self
+
     def refinement(self, space=None, data=None, columns=None):
         self.data["refinement"] = _clean(space=space, data=data, columns=columns)
         return self
@@ -192,6 +218,8 @@ class Manifest:
         out["models"] = [dict(e, path=rel(e["path"])) for e in self.data["models"]]
         out["maps"] = [dict(e, path=rel(e["path"])) for e in self.data["maps"]]
         out["dictionaries"] = [rel(p) for p in self.data["dictionaries"]]
+        if out.get("kinetic"):
+            out["kinetic"] = dict(out["kinetic"], datasets=[dict(e, path=rel(e["path"])) for e in out["kinetic"]["datasets"]])
         if out.get("refinement", {}).get("data"):
             out["refinement"] = dict(out["refinement"], data=rel(out["refinement"]["data"]))
         if not out["dictionaries"]:

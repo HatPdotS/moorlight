@@ -140,6 +140,47 @@ rest loads. An MTZ holding several observed data sets (dark and light in a diffe
 reciprocal-space refinement on its own; name the data and columns in the manifest or with `set_refinement_options
 data= columns=`.
 
+## Kinetic tab: data along a delay axis
+
+For time-resolved data: a set of MTZs (one per delay, plus the dark) becomes a delay series of difference maps,
+traces of a site against delay, and a view of a kinetic refinement run.
+
+- **Data sets** (Kinetic > Add data…): MTZs with observed F/SIGF (or I/SIGI), one by one or every file of a folder
+  matching a pattern, with delays from the file names (`3p5ps`, `45ps`, `2ns`), from a CSV (a name or state column
+  and `delay` with a unit, `delay_ps` or `delay_fs` / `delay_median_fs`) or typed in the panel. One data set is the
+  reference (the dark); a file named dark / negative / reference is chosen if none is set.
+- **Difference maps**: TorchRef's, exactly as `torchref.difference-map` makes them without a light model: dF after
+  TorchRef's scaling of each data set against the reference, on the phases of a model fitted to the reference data,
+  weighted by TorchRef's W_InVa or W_Q (or not). The scaler's bulk-solvent term can be switched off (crystals whose
+  voids are modelled atom by atom). Results are cached in `<workdir>/.moorlight/kinetic/`; unchanged inputs are not
+  computed again.
+- **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The level is in noise SD
+  (each map's noise from SIGdF by Parseval), so a contour means the same significance at every delay.
+- **Trace site** (`T`, then click an atom): the mean of every series map in a sphere at the atom, in noise SD, with
+  the error of that sphere mean from SIGdF, plotted against delay (linear or log axis) and fitted with an
+  error-function step, an exponential decay with a plateau, or both. Clicking a point shows that delay's map.
+- **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
+  `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
+  data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef
+  phases), with the explained share of the signal. A trace from the run plots observed against model.
+
+All of it is in session manifests: a `kinetic` block lists the data sets (paths, delays, the reference), the model for
+the phases, the options and a run; Moorlight computes the difference maps when the session opens. From a script:
+
+```python
+from moorlight.manifest import Manifest
+m = Manifest("delay scan", folder="/data/.../run1")
+m.model("dark.pdb", name="dark")
+m.dataset("states/dark.mtz", reference=True)
+for name, delay in states:                       # e.g. ("state_013", "3.47 ps")
+    m.dataset(f"states/{name}.mtz", delay=delay, name=name)
+m.kinetic(phase_model="dark", weight="W_InVa", solvent=False, level=4)
+m.write("scan.moorlight.json")
+```
+
+The same as commands (`kinetic_add_data`, `kinetic_add_folder`, `kinetic_difference_maps`, `kinetic_series`,
+`kinetic_trace`, `kinetic_open_run`, `kinetic_run_show`) for Claude and scripts.
+
 ## Remote data over SSH
 
 Data on a cluster or beamline machine opens without copying it by hand. *Open…* lists folders on this computer or on a

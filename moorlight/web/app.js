@@ -166,6 +166,7 @@ function onServer(m) {
     case "ui": if (m.quick_tools) setQuickTools(m.quick_tools); if ("ribbon_collapsed" in m || m.ribbon_tab) applyRibbon(m); break;
     case "annotate": annotate(m); break;
     case "tour": renderTour(m); break;
+    case "kinetic": setKinetic(m.state); break;
     case "log": addLog(m.text); break;
     case "status": status(m.text); if (!$("#open-dlg").classList.contains("hidden")) openMsg(m.text); break;
     case "rsr_start": startRSR(m); renderUndo(); break;
@@ -1055,12 +1056,14 @@ function endPointer(e) {
       return;
     }
     lastTap = p ? { ...p, t: now } : null;
-    if (p) onAtomClick(p, e);
+    if (p) onAtomClick(p, e); else missedAtom();
     return;
   }
   if (d.button === 1) { if (p) centerOnAtom(p); return; }
-  if (d.button === 0 && p) onAtomClick(p, e);
+  if (d.button === 0) { if (p) onAtomClick(p, e); else missedAtom(); }
 }
+// a tool waits for an atom: say so when a click lands between atoms instead of doing nothing
+function missedAtom() { if (S.tool) status(`${TOOL_HELP[S.tool].split(":")[0]}: no atom there; click on an atom (Esc cancels)`); }
 el.addEventListener("pointerup", endPointer);
 el.addEventListener("pointercancel", endPointer);
 el.addEventListener("dblclick", (e) => {
@@ -1129,11 +1132,12 @@ const TOOL_HELP = {
   fix: "Fix atoms: click atoms to toggle (Shift-click: whole residue)",
   delete: "Delete: click residues one after another (Shift: atom only, Alt: side chain only; Undo restores)",
   distance: "Distance: click two atoms",
+  trace: "Trace site: click an atom; its mean density in a sphere over the delay series, with a fit (stays on until Esc)",
 };
 function setTool(t) {
   S.tool = S.tool === t ? null : t;
   S.toolClicks = [];
-  document.querySelectorAll("#toolbar [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === S.tool));
+  document.querySelectorAll("#toolbar [data-tool], #side [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === S.tool));
   document.querySelectorAll("#ribbon-tabs [data-rtab]").forEach((t) =>      // the tab holding the active tool is lit
     t.classList.toggle("has-active", !!S.tool && !!$(`#rp-${t.dataset.rtab} [data-tool="${S.tool}"]`)));
   if (S.tool) ribbonPeek(false);       // a collapsed ribbon's open band closes once a tool is picked
@@ -1170,6 +1174,7 @@ document.querySelectorAll("#ribbon-tabs [data-rtab]").forEach((t) => {
   t.addEventListener("click", () => {
     const same = t.dataset.rtab === RIB.tab;
     showTab(t.dataset.rtab);
+    if (t.dataset.rtab === "kinetic") showSideTab("kinetic");
     if (RIB.collapsed) ribbonPeek(!(same && RIB.peek));
     else if (!same) cmd("set_ribbon", { tab: t.dataset.rtab }).catch(() => {});
   });
@@ -1282,6 +1287,9 @@ async function onAtomClick(p, e) {
       if (e.shiftKey) await cmd("delete", { chain: r.chain, start: r.resseq, atom: S.mols.get(p.mol).data.atoms[p.idx][4], mol: p.mol });
       else if (e.altKey) await cmd("delete", { chain: r.chain, start: r.resseq, side_chain_only: true, mol: p.mol });
       else await cmd("delete", { chain: r.chain, start: r.resseq, mol: p.mol });
+    } else if (tool === "trace") {
+      S.toolClicks = [];            // stays on: trace one site after another until Esc
+      await kinTrace({ atom: `${p.mol}#${atomLabel(p.mol, p.idx)}` });
     } else if (tool === "distance") {
       if (S.toolClicks.length === 2) {      // through the server, so views, tours and figures keep it
         const [a, b] = S.toolClicks;
@@ -1480,7 +1488,13 @@ async function loadRemotes() {
     OPEN.remotes.map((r) => `<option value="${escHtml(r.name)}">${escHtml(r.name)}  (${escHtml(r.host)}, SSH)</option>`).join("") +
     `<option value="+add">Add a remote folder (SSH)…</option>`;
 }
-async function openDialog() {
+async function openDialog(mode = "open") {
+  OPEN.mode = mode === "data" || mode === "run" ? mode : "open";
+  const data = OPEN.mode === "data";
+  $("#open-head").textContent = data ? "Add data sets" : OPEN.mode === "run" ? "Open a kinetic run" : "Open";
+  $("#open-data-row").classList.toggle("hidden", !data);
+  $("#open-dir").classList.toggle("hidden", data);
+  $("#open-dir").textContent = OPEN.mode === "run" ? "Open this folder as the run" : "Open this folder";
   $("#open-dlg").classList.remove("hidden");
   $("#open-add").classList.add("hidden");
   await loadRemotes();
@@ -1549,7 +1563,40 @@ async function openEntry(e) {
   if (!OPENABLE.has(e.kind)) return;
   await openTarget(e.path, e.name);
 }
+async function addDataTarget(path, name) {
+  if (!/\.mtz$/i.test(path)) { openMsg("Data sets are MTZ files with observed data (F/SIGF or I/SIGI).", true); return; }
+  OPEN.busy = true;
+  openMsg(`Adding ${name || path}…`);
+  try {
+    const r = await api("kinetic_add_data", { paths: [path] });
+    if (r.errors.length) openMsg(r.errors.join("; "), true);
+    else openMsg(`added ${r.added.map((d) => `${d.name}${d.delay != null ? ` (${fmtDelay(d.delay)})` : ""}`).join(", ")}; add more, or Close`);
+    showSideTab("kinetic");
+  } catch (err) {
+    openMsg(err.message, true);
+  } finally {
+    OPEN.busy = false;
+  }
+}
+async function openRunTarget(path) {
+  OPEN.busy = true;
+  openMsg(`Opening the run ${path}… (models, phases and maps of every data set)`);
+  try {
+    await api("kinetic_open_run", { path });
+    closeOpenDialog();
+    showSideTab("kinetic");
+  } catch (err) {
+    openMsg(err.message, true);
+  } finally {
+    OPEN.busy = false;
+  }
+}
 async function openTarget(path, name) {
+  if (OPEN.mode === "data") return addDataTarget(path, name);
+  if (OPEN.mode === "run") {          // a folder, or a file in it (history.json, predictions.npz)
+    const isFolder = path === OPEN.path || !/\.[A-Za-z0-9]+$/.test(path.split("/").pop());
+    return openRunTarget(isFolder ? path : path.replace(/\/[^/]*$/, ""));
+  }
   OPEN.busy = true;
   openMsg(`Opening ${name || path}…`);
   try {
@@ -1580,6 +1627,23 @@ $("#open-loc").onchange = (e) => setLocation(e.target.value, OPEN.last.paths?.[e
 $("#open-up").onclick = () => OPEN.parent && browseTo(OPEN.parent);
 $("#open-all").onchange = renderOpenList;
 $("#open-dir").onclick = () => OPEN.path && openTarget(OPEN.path, OPEN.path.split("/").pop() || OPEN.path);
+$("#open-add-all").onclick = async () => {
+  if (!OPEN.path || OPEN.busy) return;
+  OPEN.busy = true;
+  const pattern = $("#open-pattern").value.trim() || "*.mtz", csv = $("#open-csv").value.trim();
+  openMsg(`Adding ${pattern} of ${OPEN.path}…`);
+  try {
+    const r = await api("kinetic_add_folder", { folder: OPEN.path, pattern, ...(csv ? { delays_csv: csv } : {}) });
+    const nod = r.added.filter((d) => d.delay == null).length;
+    openMsg(`added ${r.added.length} data sets` + (nod ? `, ${nod} without a delay (type them in the Kinetic panel)` : "") +
+      (r.errors.length ? `; not added: ${r.errors.join("; ")}` : ""), !!r.errors.length);
+    showSideTab("kinetic");
+  } catch (err) {
+    openMsg(err.message, true);
+  } finally {
+    OPEN.busy = false;
+  }
+};
 const goPath = () => {
   const p = $("#open-path").value.trim();
   if (!p) return;
@@ -1745,6 +1809,9 @@ window.addEventListener("keydown", async (e) => {
     else if (k === "c" || k === "C") { S.cross = !S.cross; redraw(); }
     else if (k === "l" || k === "L") clearLabels();
     else if (k === "?") $("#help").classList.toggle("hidden");
+    else if (k === "[") await kinStep(-1);
+    else if (k === "]") await kinStep(1);
+    else if ((k === "t" || k === "T") && !e.metaKey && !e.ctrlKey) setTool("trace");
     else if (k === "\\") toggleSidePanel();
     else if ((k === "z" || k === "Z") && (e.metaKey || e.ctrlKey)) { e.preventDefault(); await cmd(e.shiftKey ? "redo" : "undo"); }
     else if (k === "u" || k === "U") await cmd("undo");
@@ -1810,8 +1877,10 @@ function renderMapList() {
   const sel = $("#peak-map");
   const prev = sel.value;
   sel.innerHTML = "";
+  let seriesHidden = 0;
   for (const [id, m] of S.maps) {
     const i = m.info;
+    if (i.series && !i.visible) { seriesHidden++; continue; }
     const wrap = document.createElement("div");
     wrap.className = "mapitem";
     const div = document.createElement("div");
@@ -1910,6 +1979,13 @@ function renderMapList() {
     o.value = id; o.textContent = `[${id}] ${i.name}`;
     sel.appendChild(o);
   }
+  if (seriesHidden) {
+    const more = document.createElement("div");
+    more.className = "hint kin-more";
+    more.textContent = `+ ${seriesHidden} more maps of the delay series: Kinetic tab, [ / ] to step`;
+    more.onclick = () => showSideTab("kinetic");
+    box.appendChild(more);
+  }
   if (prev) sel.value = prev;
   else { const d = [...S.maps.values()].find((m) => m.info.kind === "diff" && m.info.visible); if (d) sel.value = d.info.id; }
   renderSliceMapUI();
@@ -1977,10 +2053,7 @@ function addLog(t) {
 }
 function status(t) { $("#status").textContent = t; }
 
-document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + b.dataset.tab));
-}));
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showSideTab(b.dataset.tab)));
 
 // peaks
 $("#btn-peaks").onclick = async () => {
@@ -2576,6 +2649,305 @@ $("#slice-atoms").addEventListener("click", async () => {
   try { await cmd("slice", { atoms }); } catch (err) { status(`⚠ ${err.message || err}`); }
 });
 
+// ------------------------------------------------------------------- kinetic
+// The Kinetic tab: data sets along a delay axis (one is the reference), TorchRef difference maps of each against it
+// (server: kinetic.py), the delay series of those maps (one shown at a time, one level in noise SD for all), and a
+// site trace: the series maps' mean in a sphere at a clicked atom against delay, with a fit.
+const KIN = { st: null, playing: false, logX: false, draft: new Map() };
+try { KIN.logX = localStorage.getItem("moorlight.kinLog") === "1"; } catch {}
+function fmtDelay(ps) {
+  if (ps == null || !Number.isFinite(ps)) return "–";
+  const a = Math.abs(ps);
+  for (const [u, f] of [["fs", 1e-3], ["ps", 1], ["ns", 1e3], ["µs", 1e6]]) if (a < 1000 * f) return `${+(ps / f).toPrecision(3)} ${u}`;
+  return `${+(ps / 1e9).toPrecision(3)} ms`;
+}
+function showSideTab(name) {
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
+  if (name === "kinetic") { renderKinPlot(); renderRun(); }
+}
+function setKinetic(st) {
+  KIN.st = st;
+  renderKinetic();
+}
+function renderKinetic() {
+  const st = KIN.st;
+  if (!st) return;
+  // data sets
+  const box = $("#kin-ds");
+  const focused = document.activeElement?.closest?.("#kin-ds") ? document.activeElement.dataset.key : null;
+  box.innerHTML = st.datasets.length ? "" : `<div class="hint">No data sets yet: Add data… (MTZs with F/SIGF, one per delay, and the dark).</div>`;
+  for (const d of st.datasets) {
+    const row = document.createElement("div");
+    row.className = "item kin-row" + (d.reference ? " kin-ref" : "");
+    row.innerHTML = `<input type="radio" name="kin-ref" title="reference (dark): every difference map is against it" ${d.reference ? "checked" : ""}>` +
+      `<input type="checkbox" title="used for difference maps" ${d.use ? "checked" : ""} ${d.reference ? "disabled" : ""}>` +
+      `<input class="kin-name" spellcheck="false" data-key="n${d.id}">` +
+      `<input class="kin-delay" spellcheck="false" placeholder="delay" title="delay: 3.5 ps, 500 fs, 2 ns or a number in ps" data-key="d${d.id}">` +
+      `<span class="kin-map" title="${d.map ? "show its difference map" : "no difference map yet"}">${d.map ? "Δ" : ""}</span>` +
+      `<button title="Remove this data set">×</button>`;
+    const [radio, use, name, delay] = row.querySelectorAll("input");
+    name.value = KIN.draft.get(`n${d.id}`) ?? d.name;
+    delay.value = KIN.draft.get(`d${d.id}`) ?? d.delay_text;
+    name.title = `${d.file} (${d.columns})`;
+    radio.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), reference: true });
+    use.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id), use: use.checked });
+    const commit = (inp, key, arg) => {
+      inp.addEventListener("input", () => KIN.draft.set(key, inp.value));
+      const go = () => {
+        if (!KIN.draft.has(key)) return;
+        const v = KIN.draft.get(key);
+        KIN.draft.delete(key);
+        cmd("kinetic_set_data", { dataset: String(d.id), [arg]: v }).catch(() => renderKinetic());
+      };
+      inp.addEventListener("change", go);
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { KIN.draft.delete(key); renderKinetic(); } });
+    };
+    commit(name, `n${d.id}`, "name");
+    commit(delay, `d${d.id}`, "delay");
+    const mapBtn = row.querySelector(".kin-map");
+    if (d.map) mapBtn.onclick = () => { const i = st.series.findIndex((s) => s.map === d.map); if (i >= 0) kinGo({ index: i }); };
+    row.querySelector("button").onclick = () => cmd("kinetic_remove_data", { datasets: [String(d.id)] });
+    box.appendChild(row);
+  }
+  if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus();
+  // options
+  const ms = $("#kin-model");
+  ms.innerHTML = [...S.mols.values()].map((m) => `<option value="${m.data.id}">${m.data.id}: ${escHtml(m.data.name)}</option>`).join("") ||
+    `<option value="">(load a model)</option>`;
+  const pm = st.phase_model ?? S.activeMol;
+  if (pm != null) ms.value = String(pm);
+  $("#kin-weight").value = st.weight;
+  if (document.activeElement !== $("#kin-dmin")) $("#kin-dmin").value = st.d_min ?? "";
+  $("#kin-solvent").checked = !!st.solvent;
+  if (document.activeElement !== $("#kin-level")) $("#kin-level").value = st.level;
+  if (document.activeElement !== $("#kin-radius")) $("#kin-radius").value = st.radius;
+  $("#kin-fit").value = st.fit;
+  $("#kin-log").checked = KIN.logX;
+  // job
+  const j = st.job;
+  const running = !!(j && j.running);
+  $("#kin-compute").disabled = running;
+  $("#btn-kin-compute").disabled = running;
+  $("#kin-cancel").classList.toggle("hidden", !running);
+  $("#kin-job").textContent = !j ? "" : running
+    ? `computing ${j.done + 1} of ${j.total}: ${j.current || ""}${j.cached ? ` (${j.cached} from the cache)` : ""}`
+    : j.message;
+  // series
+  const n = st.series.length, sl = $("#kin-slider");
+  sl.max = String(Math.max(0, n - 1));
+  sl.disabled = !n;
+  if (st.index != null) sl.value = String(st.index);
+  for (const id of ["#kin-prev", "#kin-next", "#kin-play", "#btn-kin-prev", "#btn-kin-next", "#btn-kin-play"]) $(id).disabled = !n;
+  const cur = st.index != null ? st.series[st.index] : null;
+  $("#kin-current").textContent = cur ? `${cur.label} · ${cur.name}  (${st.index + 1}/${n})` : n ? "" : "no difference maps yet";
+  renderKinPlot();
+  renderRun();
+  renderMapList();
+}
+async function kinGo(args) {
+  try { await cmd("kinetic_series", args); } catch (e) { /* shown */ }
+}
+async function kinStep(d) {
+  const st = KIN.st;
+  if (!st?.series.length) return;
+  const n = st.series.length, i = ((st.index ?? 0) + d + n) % n;
+  await kinGo({ index: i });
+}
+async function kinPlay(on) {
+  KIN.playing = on ?? !KIN.playing;
+  for (const b of [$("#kin-play"), $("#btn-kin-play")]) { b.setAttribute("aria-pressed", String(KIN.playing)); b.textContent = KIN.playing ? "Pause" : "Play"; }
+  while (KIN.playing) {
+    await kinStep(1);
+    await sleep(900);
+  }
+}
+let lastTrace = null;
+async function kinTrace(args) {
+  lastTrace = args;
+  showSideTab("kinetic");
+  status(`tracing ${args.atom || "point"} over ${KIN.st?.series.length || 0} maps…`);
+  try {
+    const r = await cmd("kinetic_trace", args);
+    status(`trace ${r.label}: ${r.points.length} delays` + (r.fit ? `, ${r.fit.model} χ²/dof ${r.fit.chi2_per_dof.toFixed(2)}` : ""));
+  } catch (e) { /* shown */ }
+}
+const PARAM_NAMES = { t0: "onset t0", width: "width w", tau: "τ", amplitude: "A", plateau: "C", t1: "t1" };
+const SPECIES_COLORS = ["#4fd0ff", "#eb6834", "#1baf7a", "#c08bff", "#e6c229"];
+// A small SVG plot against delay: layers of points (with error bars, hollow or highlighted) and lines; points with a
+// key are clickable (pick(key)). Linear or log delay axis (log leaves out delays <= 0).
+function svgPlot(box, o) {
+  const W = Math.max(240, box.clientWidth || 320), H = o.height || 210, L = 44, R = 10, T = 12, B = 30;
+  const keep = (x) => !KIN.logX || x > 0;
+  const layers = o.layers.map((l) => ({ ...l, data: l.data.filter((d) => keep(d.x)) }));
+  const xs = layers.flatMap((l) => l.data.map((d) => d.x));
+  if (!xs.length) { box.innerHTML = `<div class="hint">nothing to plot${KIN.logX ? " on a log axis" : ""}</div>`; return; }
+  const fx = KIN.logX ? (v) => Math.log10(v) : (v) => v;
+  let x0 = Math.min(...xs.map(fx)), x1 = Math.max(...xs.map(fx));
+  if (x0 === x1) { x0 -= 1; x1 += 1; }
+  const pad = (x1 - x0) * 0.04; x0 -= pad; x1 += pad;
+  const ys = layers.flatMap((l) => l.data.flatMap((d) => d.e ? [d.y - d.e, d.y + d.e] : [d.y])).concat(o.yInclude || []);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const yp = (y1 - y0) * 0.08 || 1; y0 -= yp; y1 += yp;
+  const X = (v) => L + (fx(v) - x0) / (x1 - x0) * (W - L - R);
+  const Y = (v) => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  const nice = (lo, hi, n) => {
+    const step0 = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((st) => st >= step0);
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(+v.toPrecision(12));
+    return out;
+  };
+  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escHtml(o.label || "plot")}">`;
+  for (const v of nice(y0, y1, 4)) svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="kp-grid"/><text x="${L - 4}" y="${Y(v) + 3}" class="kp-tick" text-anchor="end">${v}</text>`;
+  const xt = KIN.logX ? nice(x0, x1, 4).filter((v) => Number.isInteger(v)).map((v) => Math.pow(10, v)) : nice(x0, x1, 4);
+  for (const v of xt) {        // the outermost labels are anchored inside the plot so they are not cut off
+    const x = X(v), anchor = x > W - R - 22 ? "end" : x < L + 22 ? "start" : "middle";
+    svg += `<line x1="${x}" x2="${x}" y1="${H - B}" y2="${H - B + 4}" class="kp-axis"/><text x="${x}" y="${H - B + 15}" class="kp-tick" text-anchor="${anchor}">${fmtDelay(v)}</text>`;
+  }
+  if (y0 < 0 && y1 > 0) svg += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" class="kp-zero"/>`;
+  svg += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="kp-axis"/><line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="kp-axis"/>`;
+  svg += `<text x="${(L + W - R) / 2}" y="${H - 3}" class="kp-label" text-anchor="middle">delay${KIN.logX ? " (log)" : ""}</text>`;
+  svg += `<text x="11" y="${(T + H - B) / 2}" class="kp-label" text-anchor="middle" transform="rotate(-90 11 ${(T + H - B) / 2})">${escHtml(o.ylabel || "")}</text>`;
+  for (const l of layers) {
+    if (l.kind === "line") {
+      if (l.data.length > 1) svg += `<polyline fill="none" stroke="${l.color}" stroke-width="${l.width || 1.6}"${l.dash ? ` stroke-dasharray="${l.dash}"` : ""} points="${l.data.map((d) => `${X(d.x).toFixed(1)},${Y(d.y).toFixed(1)}`).join(" ")}"/>`;
+      continue;
+    }
+    for (const d of l.data) {
+      const x = X(d.x), r = d.on ? 4.5 : l.r || 3;
+      svg += `<g class="kp-pt${d.on ? " on" : ""}"${d.key != null ? ` data-key="${d.key}"` : ""}><title>${escHtml(d.title || "")}</title>` +
+        (d.e ? `<line x1="${x}" x2="${x}" y1="${Y(d.y - d.e)}" y2="${Y(d.y + d.e)}" stroke="${l.color}"/>` : "") +
+        (l.square ? `<rect x="${x - r * 0.8}" y="${Y(d.y) - r * 0.8}" width="${r * 1.6}" height="${r * 1.6}" fill="${l.color}"/>`
+          : `<circle cx="${x}" cy="${Y(d.y)}" r="${r}" fill="${d.hollow ? "none" : l.color}" stroke="${l.color}" stroke-width="1.4"/>`) + `</g>`;
+    }
+  }
+  svg += `</svg>`;
+  box.innerHTML = svg;
+  if (o.pick) box.querySelectorAll(".kp-pt[data-key]").forEach((g) => g.addEventListener("click", () => o.pick(g.dataset.key)));
+}
+function renderKinPlot() {
+  const box = $("#kin-plot"), res = $("#kin-fitres");
+  const tr = KIN.st?.trace;
+  if (!tr) { box.innerHTML = ""; res.textContent = ""; return; }
+  if ($("#tab-kinetic").classList.contains("hidden")) return;
+  const run = tr.source === "run";
+  const curMap = KIN.st.index != null ? KIN.st.series[KIN.st.index]?.map : null;
+  const cur = run ? KIN.st.run?.index : curMap;
+  const layers = [{ kind: "points", color: "#4fd0ff", data: tr.points.map((p) => ({
+    x: p.delay, y: p.value, e: p.error, hollow: run && !p.fitted, key: run ? p.run_index : p.map,
+    on: run ? p.run_index === cur : p.map === cur,
+    title: `${p.name} · ${fmtDelay(p.delay)}: ${p.value.toFixed(2)} ± ${p.error.toFixed(2)} SD` + (run ? ` · model ${p.model.toFixed(2)}${p.fitted ? "" : " (not in the fit)"}` : "") })) }];
+  if (run) {
+    const byExp = {};
+    for (const p of tr.points) (byExp[p.experiment] ||= []).push(p);
+    for (const ps of Object.values(byExp)) {
+      ps.sort((a, b) => a.delay - b.delay);
+      layers.push({ kind: "line", color: "#eb6834", width: 1.4, data: ps.map((p) => ({ x: p.delay, y: p.model })) });
+      layers.push({ kind: "points", color: "#eb6834", square: true, r: 2.4, data: ps.map((p) => ({ x: p.delay, y: p.model, title: `model ${p.name}: ${p.model.toFixed(2)} SD` })) });
+    }
+  }
+  if (tr.fit) layers.push({ kind: "line", color: "#e6c229", data: tr.fit.curve.t.map((t, i) => ({ x: t, y: tr.fit.curve.y[i] })) });
+  svgPlot(box, { label: `Trace of ${tr.label} against delay`, ylabel: "noise SD", yInclude: [0], layers,
+    pick: (key) => run ? cmd("kinetic_run_show", { index: +key }).catch(() => {})
+      : (() => { const i = KIN.st.series.findIndex((s) => s.map === +key); if (i >= 0) kinGo({ index: i }); })() });
+  const shown = tr.points.filter((p) => !KIN.logX || p.delay > 0).length;
+  let txt = `${tr.label}, sphere r ${tr.radius} Å: ${tr.points.length} delays` + (run ? ` of run ${tr.run} (blue observed, orange model)` : "") +
+    (shown < tr.points.length ? ` (${tr.points.length - shown} at delay ≤ 0 not on the log axis)` : "");
+  if (tr.fit) {
+    const f = tr.fit;
+    const ps = Object.entries(f.params).filter(([, v]) => !v.fixed).map(([k, v]) => {
+      const time = ["t0", "width", "tau"].includes(k);
+      const fv = (x) => time ? fmtDelay(x) : x.toFixed(2);
+      return `${PARAM_NAMES[k] || k} ${fv(v.value)} (${fv(v.low)} to ${fv(v.high)})${v.at_grid_edge ? " at the edge of the search" : ""}`;
+    });
+    txt += `\nfit ${f.formula}${run ? ` to the ${tr.fit_experiment} points (hollow: not fitted)` : ""}, ranges ≈1σ:\n${ps.join("\n")}\nχ²/dof ${f.chi2_per_dof.toFixed(2)} (${f.n} points)`;
+  } else if (tr.fit_error) txt += `\nno fit: ${tr.fit_error}`;
+  res.textContent = txt;
+}
+function renderRun() {
+  const st = KIN.st, run = st?.run;
+  $("#kin-run").classList.toggle("hidden", !run);
+  $("#kin-run-close").classList.toggle("hidden", !run);
+  $("#kin-src-row").classList.toggle("hidden", !(run && st.series.length));
+  $("#kin-src").value = st?.trace_source || "series";
+  $("#kin-run-name").textContent = run ? run.name : "";
+  if (!run) { $("#kin-pop").innerHTML = ""; return; }
+  const pct = (v) => `${(100 * v).toFixed(1)} %`;
+  $("#kin-run-sum").textContent = `${run.scheme || run.species.join(", ")} · ` +
+    Object.entries(run.tau_ps).map(([k, v]) => `τ ${k} ${fmtDelay(v)}`).join(", ") +
+    ` · activation ${Object.entries(run.activation).map(([k, v]) => `${k} ${pct(v)}`).join(", ")}` + (run.round ? ` · ${run.round}` : "") +
+    ` · maps ${run.weight === "none" ? "unweighted" : "W_InVa"}`;
+  const sel = $("#kin-run-key");
+  sel.innerHTML = run.keys.map((q, i) => `<option value="${i}">${escHtml(q.label)} · ${escHtml(q.key)}</option>`).join("");
+  sel.value = String(run.index);
+  document.querySelectorAll("#kin-run-view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === run.view)));
+  const q = run.keys[run.index];
+  if (q) {
+    const names = ["dark", ...run.species];
+    const ex = (v) => v == null ? "–" : v.toFixed(2);
+    $("#kin-run-cur").textContent = `${q.key} (${q.experiment}), ${q.label}: ` + q.fractions.map((v, i) => `${names[i] || i} ${pct(v)}`).join(" · ") +
+      `\nexplained: ${ex(q.explained.work)} work, ${ex(q.explained.free)} free (χ² drop by the model over the signal above noise)`;
+  }
+  // populations of every species against delay
+  const layers = [];
+  run.species.forEach((sp, j) => {
+    const color = SPECIES_COLORS[j % SPECIES_COLORS.length];
+    const byExp = {};
+    run.keys.forEach((q, i) => { if (q.delay != null) (byExp[q.experiment] ||= []).push({ q, i }); });
+    for (const ps of Object.values(byExp)) {
+      ps.sort((a, b) => a.q.delay - b.q.delay);
+      layers.push({ kind: "line", color, width: 1.2, data: ps.map(({ q }) => ({ x: q.delay, y: 100 * q.fractions[j + 1] })) });
+      layers.push({ kind: "points", color, data: ps.map(({ q, i }) => ({ x: q.delay, y: 100 * q.fractions[j + 1], key: i, on: i === run.index,
+        title: `${sp} at ${q.label} (${q.key}): ${pct(q.fractions[j + 1])}` })) });
+    }
+  });
+  if ($("#tab-kinetic").classList.contains("hidden")) return;
+  svgPlot($("#kin-pop"), { label: "Populations of the run's species against delay", ylabel: "% of cells", height: 150, yInclude: [0], layers,
+    pick: (key) => cmd("kinetic_run_show", { index: +key }).catch(() => {}) });
+  const legend = run.species.map((sp, j) => `<span style="color:${SPECIES_COLORS[j % SPECIES_COLORS.length]}">● ${escHtml(sp)}</span>`).join(" ");
+  $("#kin-pop").insertAdjacentHTML("beforeend", `<div class="hint">${legend} · click a point to show that data set</div>`);
+}
+new ResizeObserver(() => { renderKinPlot(); renderRun(); }).observe($("#kin-plot"));
+$("#kin-run-open").onclick = () => openDialog("run");
+$("#btn-kin-run").onclick = () => openDialog("run");
+$("#kin-run-close").onclick = () => cmd("kinetic_close_run");
+$("#kin-run-key").onchange = (e) => cmd("kinetic_run_show", { index: +e.target.value }).catch(() => {});
+$("#kin-run-prev").onclick = () => cmd("kinetic_run_show", { step: -1 }).catch(() => {});
+$("#kin-run-next").onclick = () => cmd("kinetic_run_show", { step: 1 }).catch(() => {});
+document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListener("click", () => cmd("kinetic_run_show", { view: b.dataset.view }).catch(() => {})));
+$("#kin-src").onchange = async (e) => { await cmd("kinetic_options", { trace_source: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
+$("#kin-model").onchange = (e) => e.target.value && cmd("kinetic_options", { phase_model: +e.target.value });
+$("#kin-weight").onchange = (e) => cmd("kinetic_options", { weight: e.target.value });
+$("#kin-dmin").onchange = (e) => cmd("kinetic_options", { d_min: +e.target.value || 0 });
+$("#kin-solvent").onchange = (e) => cmd("kinetic_options", { solvent: e.target.checked });
+$("#kin-level").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { level: +e.target.value });
+$("#kin-radius").onchange = (e) => +e.target.value > 0 && cmd("kinetic_options", { radius: +e.target.value });
+$("#kin-fit").onchange = async (e) => { await cmd("kinetic_options", { fit: e.target.value }); if (lastTrace) kinTrace(lastTrace); };
+$("#kin-log").onchange = (e) => { KIN.logX = e.target.checked; try { localStorage.setItem("moorlight.kinLog", KIN.logX ? "1" : "0"); } catch {} renderKinPlot(); renderRun(); };
+$("#kin-retrace").onclick = () => lastTrace ? kinTrace(lastTrace) : status("trace a site first: Trace clicked atom, then click an atom");
+$("#kin-csv").onclick = async () => {
+  const tr = KIN.st?.trace;
+  if (!tr) return;
+  const lines = ["name,delay_ps,value_noise_sd,error_noise_sd", ...tr.points.map((p) => `${p.name},${p.delay},${p.value},${p.error}`)];
+  try { await navigator.clipboard.writeText(lines.join("\n")); status(`copied ${tr.points.length} rows`); }
+  catch { status("could not copy to the clipboard"); }
+};
+const kinCompute = () => cmd("kinetic_difference_maps").then(() => showSideTab("kinetic")).catch(() => {});
+$("#kin-compute").onclick = kinCompute;
+$("#btn-kin-compute").onclick = kinCompute;
+$("#kin-cancel").onclick = () => cmd("kinetic_cancel");
+$("#kin-clear").onclick = () => KIN.st?.datasets.length && confirm(`Remove all ${KIN.st.datasets.length} data sets and their difference maps?`) &&
+  cmd("kinetic_remove_data", { datasets: "all" });
+$("#kin-slider").addEventListener("input", (e) => kinGo({ index: +e.target.value }));
+for (const [a, b] of [["#kin-prev", -1], ["#btn-kin-prev", -1], ["#kin-next", 1], ["#btn-kin-next", 1]]) $(a).onclick = () => kinStep(b);
+$("#kin-play").onclick = () => kinPlay();
+$("#btn-kin-play").onclick = () => kinPlay();
+$("#btn-kin-panel").onclick = () => showSideTab("kinetic");
+$("#kin-trace").onclick = () => setTool("trace");
+$("#kin-add").onclick = () => openDialog("data");
+$("#btn-kin-add").onclick = () => openDialog("data");
+
 // ------------------------------------------------------------------- start
 async function init() {
   resize();
@@ -2596,6 +2968,7 @@ async function init() {
   setQuickTools(st.ui?.quick_tools);
   applyRibbon(st.ui);
   renderMolList();
+  if (st.kinetic) setKinetic(st.kinetic);
   connect();
   setTimeout(pushView, 500);   // the server learns this tab's zoom, slab and rotation
   scheduleContour(true);
