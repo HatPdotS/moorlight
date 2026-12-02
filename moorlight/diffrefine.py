@@ -210,6 +210,50 @@ class DiffRefinement:
         return float(moved.max()) if len(moved) else 0.0
 
 
+EXTRAPOLATED = (("shrunk", "FWT", "PHWT"), ("phased", "2FEXT_PHASED-Fc", "PHFEXT_PHASED"),
+                ("scalar", "2FEXT_SCALAR-Fc", "PHFEXT_SCALAR"))
+
+
+def write_extrapolated(dark_mol, light_mol, alpha, dark_data, light_data, cifs, out, d_min=None):
+    """TorchRef's extrapolated light-state maps (torchref.cli.collection_difference_refine.write_results_mtz with the
+    dark / light ModelCollection at fractions (1 - alpha, alpha) and its joint scaler, all columns): FWT / PHWT (the
+    extrapolated amplitudes shrunk toward Fo_dark by each reflection's signal fraction), 2FEXT_PHASED-Fc (phase-aware,
+    unshrunk) and 2FEXT_SCALAR-Fc ((Fo_light - (1 - alpha) Fo_dark) / alpha), each 2 Fext - Fc with its own scale fit;
+    with the difference columns on the dark model's phases. Returns TorchRef's diagnostics."""
+    import torch
+    from torchref.cli.collection_difference_refine import (setup_dark_scaler, setup_dataset_collection,
+                                                            setup_model_collection, setup_scaler, write_results_mtz)
+
+    tmp = []
+    try:
+        for m in (dark_mol, light_mol):
+            fd, p = tempfile.mkstemp(suffix=".pdb", prefix="moorlight_extr_")
+            os.close(fd)
+            m.write(p)
+            tmp.append(p)
+        with recip._lock, recip._torchref_default_device(torch.device("cpu")), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            dc = setup_dataset_collection(dark_data[0], light_data[0], d_min, "cpu",
+                                          column_names_dark=recip.column_names(*dark_data),
+                                          column_names_light=recip.column_names(*light_data))
+            res = d_min or min(dc["dark"].d_min, dc["light"].d_min)
+            mc = setup_model_collection(tmp[0], tmp[1], [1.0 - alpha, alpha], list(cifs) or None, res, "cpu")
+            joint = setup_scaler(dc, mc, "cpu")
+            dark_scaler = setup_dark_scaler(mc.base_models[0], dc["dark"], "cpu")
+            part = out + ".part"
+            with torch.no_grad():
+                diag = write_results_mtz(dc, mc.base_models[0], dark_scaler, part, mc=mc, joint_scaler=joint,
+                                         all_columns=True)
+            os.replace(part, out)
+        return diag or {}
+    finally:
+        for p in tmp:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 class DiffRefineMixin:
     """Kinetic tab, Refine: the current group's mixed model against the group's data."""
 
@@ -274,21 +318,22 @@ class DiffRefineMixin:
              "blocks with difference weights 5, 3, 2, scale and solvent refitted after each), in the background; "
              "kinetic_refine_accept / kinetic_refine_reject afterwards. space 'real': one light (the only unfrozen "
              "one) fitted to the observed difference map of that data set (live). params: xyz, b, occupancy (b and "
-             "occupancy reciprocal only); alpha=true refines the lights' fractions (reciprocal only). subset: "
-             "labelled (the labelled atoms), residues (their residues), near (residues within radius Å of them) or "
-             "all. Frozen components (mixture_set freeze_dark / freeze_light) do not change; by default the dark "
+             "occupancy reciprocal only); alpha=true refines the lights' fractions (reciprocal only). subset "
+             "(optional): all atoms (default), or labelled (the labelled atoms), residues (their residues), near "
+             "(residues within radius Å of them). Frozen components (mixture_set freeze_dark / freeze_light) do not change; by default the dark "
              "is frozen.",
              {"space": ("string", "reciprocal (default) or real"),
               "params": ("array", "xyz, b, occupancy (default [xyz])"), "alpha": ("boolean", "refine the fractions"),
-              "subset": ("string", "labelled, residues (default), near or all"),
+              "subset": ("string", "all (default), labelled, residues or near"),
               "radius": ("number", "Å for subset near (default 5)"),
               "cycles": ("integer", "macro-cycles of the weight schedule (default 1)"),
               "group": ("string", "id or name (default: the current group)"),
               "dataset": ("string", "a data set of that group (default: the one at its pointer)"),
               "mixture": ("string", "mixed model id or name (default: the group's)"),
               "wait": ("boolean", "return when done (reciprocal)")})
-    def kinetic_refine(self, space="reciprocal", params=None, alpha=False, subset="residues", radius=5.0, cycles=1,
+    def kinetic_refine(self, space="reciprocal", params=None, alpha=False, subset="all", radius=5.0, cycles=1,
                        group=None, dataset=None, mixture=None, wait=False):
+        subset = subset or "all"
         if self._drf and self._drf.get("thread") and self._drf["thread"].is_alive():
             raise ValueError("a difference refinement is running (kinetic_refine_cancel)")
         if self.kin.get("refine") and self.kin["refine"].get("pending"):
@@ -455,6 +500,94 @@ class DiffRefineMixin:
         if self._drf:
             self._drf["cancel"] = True
         return "ok"
+
+    @command("Kinetic: extrapolated light-state maps for one of a group's data sets (TorchRef's difference-refine "
+             "output: the dark / light models at fractions (1 - alpha, alpha), the two data sets scaled jointly): "
+             "'shrunk' (FWT: the extrapolated amplitudes shrunk toward Fo_dark by each reflection's signal fraction, "
+             "shown), 'phased' (phase-aware, unshrunk) and 'scalar' ((Fo_light - (1 - alpha) Fo_dark) / alpha), each "
+             "2 Fext - Fc. group / dataset / mixture as kinetic_refine; light: which light of the mixed model (model "
+             "id, default the first) and alpha (default its fraction). In the background; cached.",
+             {"group": ("string", "id or name (default: the current group)"),
+              "dataset": ("string", "data set of that group (default: the one at its pointer)"),
+              "mixture": ("string", "mixed model (default: the group's)"),
+              "light": ("integer", "model id of the light (default: the mixed model's first)"),
+              "alpha": ("number", "fraction to extrapolate with (default: that light's)"),
+              "wait": ("boolean", "return when done")})
+    def kinetic_extrapolate(self, group=None, dataset=None, mixture=None, light=None, alpha=None, wait=False):
+        import hashlib
+        import json
+
+        from .kinetic import _digest
+        from .maps import XMap
+
+        g, mx, ref, d, x = self._refine_target(group, dataset, mixture)
+        comp = self._light_of(mx, light)
+        a = float(alpha) if alpha not in (None, "", 0) else float(comp["alpha"])
+        if not 0.0 < a < 1.0:
+            raise ValueError("alpha must be between 0 and 1")
+        dark, lm = self.molecules[mx["dark"]], self.molecules[comp["mol"]]
+        old = self.kin.get("extrap")
+        if old and old.get("running"):
+            raise ValueError("extrapolated maps are being made")
+        st = self.kin["extrap"] = {"running": True, "dataset": d["name"], "light": lm.name, "alpha": a,
+                                   "message": f"extrapolating {d['name']} to {lm.name} at α {100 * a:.3g} %…"}
+        self.push_kinetic()
+        cache = os.path.join(self.workdir, ".moorlight", "kinetic", "extrapolated")
+        os.makedirs(cache, exist_ok=True)
+
+        def work():
+            t0 = time.time()
+            try:
+                files = []
+                for m, tag in ((dark, "dark"), (lm, "light")):
+                    p = os.path.join(cache, f"model_{tag}_{m.id}.pdb")
+                    m.write(p)
+                    files.append(p)
+                key = hashlib.sha1(json.dumps({"models": [_digest(f) for f in files], "dark": _digest(ref["path"]),
+                                               "dark_cols": ref["columns"], "light": _digest(d["path"]),
+                                               "light_cols": d["columns"], "alpha": round(a, 6), "d_min": self.kin["d_min"],
+                                               "cif": [_digest(c) for c in self.cif_paths if os.path.exists(c)]},
+                                              sort_keys=True).encode()).hexdigest()[:16]
+                out = os.path.join(cache, f"extrapolated_{key}.mtz")
+                cached = os.path.exists(out)
+                if not cached:
+                    write_extrapolated(dark, lm, a, (ref["path"], ref["columns"]), (d["path"], d["columns"]),
+                                       list(self.cif_paths), out, d_min=self.kin["d_min"])
+                mtz = gemmi.read_mtz_file(out)
+                labels = {c.label for c in mtz.columns}
+                made = []
+                with self.lock:
+                    for kind, f, phi in EXTRAPOLATED:
+                        if f not in labels or phi not in labels:
+                            continue
+                        name = f"extrapolated {kind} · {d['name']} · {lm.name} α {100 * a:.3g} %"
+                        xm = XMap.from_mtz(mtz, f, phi, "2fofc", name, os.path.basename(out), self.sample_rate)
+                        xm.path = out
+                        xm.kin_extrap = (d["id"], kind)
+                        for o in [o for o in self.maps.values() if getattr(o, "kin_extrap", None) == xm.kin_extrap]:
+                            xm.radius, xm.level_sigma = o.radius, o.level_sigma
+                            self._replace_map(o, xm)
+                        xm.visible = kind == "shrunk"
+                        self.maps[xm.id] = xm
+                        made.append(f"[{xm.id}] {kind}")
+                self.push_maps()
+                st["message"] = (f"extrapolated maps of {d['name']} ({lm.name}, α {100 * a:.3g} %): {', '.join(made)}"
+                                 f" ({'from the cache' if cached else f'{time.time() - t0:.0f} s'}; the shrunk one shown)")
+            except Exception as e:
+                st["message"] = f"extrapolation failed: {type(e).__name__}: {e}"
+            st["running"] = False
+            self.push_kinetic()
+            self.say("kinetic: " + st["message"])
+
+        th = threading.Thread(target=work, daemon=True, name="kinetic-extrapolate")
+        th.start()
+        if wait:
+            self.lock.release()
+            try:
+                th.join()
+            finally:
+                self.lock.acquire()
+        return dict(st)
 
     @command("Kinetic: show a group's residual map (observed minus its mixed model's calculated difference) for one of "
              "its data sets, or back to the observed (residual=false).",

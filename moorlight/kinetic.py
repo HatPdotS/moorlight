@@ -400,7 +400,8 @@ class KineticMixin:
                             "name": self.kin["datasets"][x.kin_ds]["name"], "noise": x.noise} for x in series],
                 "index": cur, "job": job, "trace": k["trace"], "trace_source": self._trace_source(),
                 "run": self._run_info(), "svd": self.kin["svd"], "mix": self._mix_info(),
-                "refine": {kk: v for kk, v in (k.get("refine") or {}).items() if kk != "started"} or None}
+                "refine": {kk: v for kk, v in (k.get("refine") or {}).items() if kk != "started"} or None,
+                "extrap": k.get("extrap")}
 
     def push_kinetic(self):
         self.broadcast({"type": "kinetic", "state": self.kinetic_state()})

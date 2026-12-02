@@ -251,14 +251,17 @@
           <label title="B factors (reciprocal space)"><input type="checkbox" id="kin-ref-b"> B</label>
           <label title="occupancies of atoms below full occupancy, e.g. altlocs (reciprocal space)"><input type="checkbox" id="kin-ref-occ"> occupancy</label>
           <label title="the lights' fractions α (reciprocal space); only α × the shift is well determined, so hold them unless something anchors them"><input type="checkbox" id="kin-ref-alpha"> α</label></div>
-        <div class="row"><label style="width:62px" title="which atoms move (of the unfrozen components: ❄ on the mixed model's rows)">subset</label>
+        <div class="row"><label style="width:62px" title="off: every atom of the unfrozen components (❄ on the mixed model's rows) moves; on: only this subset"><input type="checkbox" id="kin-ref-sub-on"> subset</label>
           <select id="kin-ref-subset" style="flex:1"><option value="residues">residues of the labelled atoms</option><option value="labelled">labelled atoms</option><option value="near">residues within … of the labelled atoms</option><option value="all">all atoms</option></select>
           <input id="kin-ref-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="Å (within)"> Å</div>
         <div class="row"><button id="kin-ref-run">Refine</button><button id="kin-ref-accept">Accept</button><button id="kin-ref-reject">Reject</button><button id="kin-ref-stop" title="stop after the current block">Stop</button></div>
         <div id="kin-ref-msg" class="hint"></div>
         <div class="row seg" id="kin-view" role="group" aria-label="What the group's maps show">
           <button type="button" data-view="observed" aria-pressed="true" title="the data set's difference |F_light| − |F_dark|, measured">Observed</button><button type="button" data-view="calc" aria-pressed="false" title="the mixed model's difference |F_mix| − |F_dark| (same weight and phases)">Calc</button><button type="button" data-view="residual" aria-pressed="false" title="observed − calc: what the mixed model does not explain">Residual</button></div>
-        <div class="row"><button id="kin-fcalc" title="a map of F_mix (scaled to the data) with its phases, for that data set">Fcalc map</button><span class="hint" style="flex:1">for the group and data set above</span></div>
+        <div class="row"><button id="kin-fcalc" title="a map of F_mix (scaled to the data) with its phases, for that data set">Fcalc map</button>
+          <button id="kin-extrap" title="extrapolated light-state maps of that data set (TorchRef): shrunk (FWT, shown), phased and scalar, each 2Fext − Fc, at the light's fraction α">Extrapolated map</button>
+          <select id="kin-ext-light" style="flex:1" aria-label="Light to extrapolate to" title="the light (its model and α) the extrapolation is to"></select></div>
+        <div id="kin-ext-msg" class="hint"></div>
         </details>
         <details class="decomp kin-block" data-key="run" open>
           <summary>Kinetic run <span class="hint" id="kin-run-name"></span></summary>

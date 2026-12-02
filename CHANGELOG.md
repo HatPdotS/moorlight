@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased)
 
+- **Extrapolated maps** (Refine: Extrapolated map, `kinetic_extrapolate`): TorchRef's extrapolated light-state maps
+  (shrunk FWT, phased, scalar) for a group's data set at a light's fraction, cached.
+- Refine: the subset is optional (unticked: every atom of the unfrozen components; `subset` defaults to all).
 - Fixes: closing a model that a mixed model uses failed ('light') and left the mixed model pointing at it (a closed
   light now leaves its mixed models, a closed dark is reported); choosing a dark reference with a mixed model failed
   the same way; moving a data set to another group dropped its map (it is now made again against the new reference,

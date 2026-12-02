@@ -225,16 +225,23 @@ traces of a site against delay, and a view of a kinetic refinement run.
   and ADP restraints and the dark/light similarity, in blocks with difference weights 5, 3, 2 and the scale and
   solvent refitted after each); it runs in the background and the models update after each block. *Real* fits the
   light to that data set's observed difference map (the difference target, live). What refines: **xyz**, **B**,
-  **occupancy** (atoms below full occupancy, e.g. altlocs) and **α** (B, occupancy and α in reciprocal space), the
-  **subset** (the labelled atoms, their residues, residues within N Å of them, or all), and the mixed model's
+  **occupancy** (atoms below full occupancy, e.g. altlocs) and **α** (B, occupancy and α in reciprocal space), an
+  optional **subset** (ticked: the labelled atoms, their residues or residues within N Å of them; unticked: every
+  atom), and the mixed model's
   components: **❄** on its dark / light rows freezes one (default: the dark frozen; an unfrozen dark is refined
   against its own data with its own restraints; real space refines one light, the only unfrozen one). **Accept**
   keeps it (the fractions too) and the calc / residual maps follow, **Reject** puts the models back (also by undo).
   **Observed / Calc / Residual** and **Fcalc map** (here, for the chosen group and data set) show that data set's
-  observed difference, the mixed model's calculated difference, the residual (observed minus calc) or F_mix. Only
+  observed difference, the mixed model's calculated difference, the residual (observed minus calc) or F_mix.
+  **Extrapolated map** makes TorchRef's extrapolated light-state maps of that data set (`write_results_mtz` of
+  `collection_difference_refine` with the dark and the chosen light at fractions (1 − α, α) and the joint scaler):
+  *shrunk* (FWT: the extrapolated amplitudes shrunk toward Fo_dark by each reflection's signal fraction; shown),
+  *phased* (phase-aware, unshrunk) and *scalar* ((Fo_light − (1 − α)·Fo_dark) / α), each 2Fext − Fc with its own
+  scale fit, at the light's α (with several lights, choose which); cached by models and data (after a refinement
+  the button makes new ones). Only
   α × the shift is well determined: refining α with B free can run away, so hold the fractions unless something
   anchors them. Commands: `kinetic_refine` (group, dataset, mixture), `kinetic_refine_accept`, `kinetic_refine_reject`,
-  `kinetic_refine_cancel`, `kinetic_view_show`, `kinetic_residual`, `kinetic_fcalc_map`, `mixture_set freeze_dark /
+  `kinetic_refine_cancel`, `kinetic_view_show`, `kinetic_residual`, `kinetic_fcalc_map`, `kinetic_extrapolate`, `mixture_set freeze_dark /
   freeze_light component`.
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per

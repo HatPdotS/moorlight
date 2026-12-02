@@ -74,7 +74,7 @@ SYSTEM += ("Groups of data sets (Kinetic tab), as TorchRef's kinetic refinement 
            "a mixed model against a group's reference and one of its data sets (group, dataset, mixture; space "
            "reciprocal: TorchRef, or real; params xyz / b / occupancy, alpha, subset from the labelled atoms; frozen "
            "components stay), then kinetic_refine_accept or _reject; kinetic_view_show shows observed / calc / "
-           "residual for a group and data set.\n")
+           "residual for a group and data set; kinetic_extrapolate makes TorchRef's extrapolated light-state maps.\n")
 SYSTEM += _tour_guidance()
 
 

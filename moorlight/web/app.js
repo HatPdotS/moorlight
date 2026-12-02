@@ -3253,13 +3253,24 @@ function renderRefine() {
   $("#kin-ref-accept").disabled = !pending || running;
   $("#kin-ref-reject").disabled = !pending || running;
   $("#kin-ref-stop").disabled = !running;
-  $("#kin-ref-radius").disabled = $("#kin-ref-subset").value !== "near";
+  const subOn = $("#kin-ref-sub-on").checked;
+  $("#kin-ref-subset").disabled = !subOn;
+  $("#kin-ref-radius").disabled = !subOn || $("#kin-ref-subset").value !== "near";
   const view = g?.mix_view || "observed";
   document.querySelectorAll("#kin-view button").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.view === view));
     b.disabled = (!eff && b.dataset.view !== "observed") || !dss.length;
   });
   $("#kin-fcalc").disabled = !eff || !dss.length;
+  const el = $("#kin-ext-light");
+  if (document.activeElement !== el) {
+    const prev = el.value;
+    el.innerHTML = (eff?.lights || []).map((c, i) => `<option value="${c.mol}">light ${i + 1}: ${escHtml(c.name ?? "?")} · α ${+(100 * c.alpha).toFixed(3)} %</option>`).join("");
+    if ([...el.options].some((o) => o.value === prev)) el.value = prev;
+  }
+  el.disabled = (eff?.lights || []).length < 2;
+  $("#kin-extrap").disabled = !eff || !dss.length || !!st.extrap?.running;
+  $("#kin-ext-msg").textContent = st.extrap?.message || "";
   $("#kin-ref-sum").textContent = r ? (running ? `running ${r.block || 0}/${r.blocks || "?"}` : pending ? "to accept or reject" : "") : "";
   $("#kin-ref-msg").textContent = r?.message || "";
 }
@@ -3873,6 +3884,9 @@ $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
 $("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.target.value });
 document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
 $("#kin-ref-subset").onchange = () => renderRefine();
+$("#kin-ref-sub-on").onchange = () => renderRefine();
+$("#kin-extrap").onclick = () => mixCmd("kinetic_extrapolate", { ...refArgs(), ...($("#kin-ext-light").value ? { light: +$("#kin-ext-light").value } : {}) },
+  "Extrapolating (TorchRef: scaling the dark and light data and models)…");
 $("#kin-ref-group").onchange = (e) => { REF.group = e.target.value; REF.ds = ""; saveRef(); renderRefine(); };
 $("#kin-ref-ds").onchange = (e) => { REF.ds = e.target.value; saveRef(); renderRefine(); };
 $("#kin-ref-mix").onchange = (e) => { const g = refGroup(); if (g) mixCmd("kinetic_group_set", { group: String(g.id), mixture: e.target.value }); };
@@ -3880,7 +3894,8 @@ $("#kin-ref-run").onclick = () => {
   const params = [["xyz", "#kin-ref-xyz"], ["b", "#kin-ref-b"], ["occupancy", "#kin-ref-occ"]].filter(([, id]) => $(id).checked && !$(id).disabled).map(([p]) => p);
   if (!params.length && !$("#kin-ref-alpha").checked) { status("Refine: tick xyz, B, occupancy or α"); return; }
   mixCmd("kinetic_refine", { space: REF.space, params: params.length ? params : ["xyz"], alpha: $("#kin-ref-alpha").checked && REF.space !== "real",
-    subset: $("#kin-ref-subset").value, radius: +$("#kin-ref-radius").value || 5, ...refArgs() }, "Setting up the difference refinement…");
+    subset: $("#kin-ref-sub-on").checked ? $("#kin-ref-subset").value : "all", radius: +$("#kin-ref-radius").value || 5, ...refArgs() },
+    "Setting up the difference refinement…");
 };
 $("#kin-ref-accept").onclick = () => mixCmd("kinetic_refine_accept", {});
 $("#kin-ref-reject").onclick = () => mixCmd("kinetic_refine_reject", {});

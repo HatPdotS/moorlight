@@ -332,6 +332,7 @@ class XMap:
                    else "morph" if getattr(self, "kin_morph", False)
                    else "fcalc" if getattr(self, "kin_fcalc", False)
                    else "combo" if getattr(self, "kin_combo", False)
+                   else "extrap" if getattr(self, "kin_extrap", None) is not None
                    else "svd" if getattr(self, "kin_svd", None) is not None else None,
         }
 
