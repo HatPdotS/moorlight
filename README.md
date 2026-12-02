@@ -157,6 +157,17 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Data set list**: every row is its difference map: the tick shows it as in the Maps list (all unticked to start),
   ▸ opens the map's controls and the data set's name, delay, whether it is in the series / traces / decomposition,
   its κ² and removal; the heading folds the list.
+- **Groups of data sets**: as the experiments of TorchRef's kinetic refinement (`{experiment: [dark, light, ...]}`,
+  e.g. a scan against its dark and the 3.5 ps and 45 ps light/dark pairs each against their own dark). Each group has
+  its own reference (● on a row), difference maps (against that reference, with the same TorchRef pipeline) and delay
+  series; one is current (click its name): the slider, steps, morph, traces, decomposition and the calc / residual
+  views act on it, and a kinetic run's selection switches to the group of the data set it picks. A group's heading
+  folds it away (▾), its tick shows or hides all its maps (half-ticked when some are shown), double-click the name to
+  rename it; a data set moves to another group from its details. *New group*
+  makes one (Add data… fills the current group), `kinetic_add_data group=` adds straight into one. With several groups
+  the maps' names carry the group. Each group uses a mixed model (the current one, or its own: *for group* in the
+  mixed model section) with its own phases and view. A session file keeps the groups with TorchRef's layout
+  (`kinetic.groups`, reference first); a run's `history.json` groups can be pasted in as they are.
 - **Delay series**: one map at a time, stepped with the slider, ◀ ▶, `[` `]` or Play. The series pointer (slider,
   current delay, highlighted row and trace point) follows maps ticked in any list; unticking the current one moves it to
   the nearest map still shown. A level set on any series or run map (scroll wheel, slider, ±) becomes the series

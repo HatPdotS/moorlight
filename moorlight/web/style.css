@@ -270,6 +270,13 @@ details.decomp > summary { cursor: pointer; font-weight: 600; padding: 4px 0; co
 details.decomp > summary .hint { font-weight: normal; margin-left: 4px; }
 details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .kin-row.kin-current { background: #2a2410; box-shadow: inset 3px 0 0 var(--accent); }
+.kin-ghead { gap: 4px; background: #1b1e25; margin-top: 4px; }
+.kin-ghead .kin-gname { flex: none; font-weight: 600; max-width: 45%; cursor: pointer; }
+.kin-ghead.kin-gcur .kin-gname { color: var(--accent); }
+.kin-ghead .kin-gsum { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.kin-ghead .kin-gname-edit { width: 120px; }
+#kin-ds .kin-row { padding-left: 10px; }
+.kin-detail .kin-grp { max-width: 110px; }
 #ana-plot svg { display: block; margin: 4px 0 0; }
 #ana-legend { line-height: 1.6; margin-bottom: 4px; }
 .ana-res { cursor: pointer; }

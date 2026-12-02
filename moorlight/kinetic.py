@@ -372,10 +372,12 @@ class KineticMixin:
     """Kinetic tab: the Session's data sets, difference maps, delay series and traces (see the module doc)."""
 
     def _kinetic_init(self):
-        self.kin = {"datasets": {}, "next": 1, "reference": None, "phase_model": None, "weight": "W_InVa",
-                    "d_min": None, "solvent": True, "level": 4.0, "index": 0, "radius": 0.6, "fit": "step",
+        # groups (as TorchRef's kinetic refinement has them, {experiment: [dark, light, ...]}): each its own reference
+        # (dark), difference maps and delay series; one is current (the slider, traces, decomposition, mixed model)
+        self.kin = {"datasets": {}, "next": 1, "groups": {}, "group": None, "next_group": 1, "phase_model": None,
+                    "weight": "W_InVa", "d_min": None, "solvent": True, "level": 4.0, "radius": 0.6, "fit": "step",
                     "job": None, "trace": None, "trace_source": None, "run": None, "svd": None, "kappa": False,
-                    "scale": "noise", "mix_phases": False, "mix_view": "observed", "mix_updated": None}
+                    "scale": "noise"}
         self._svd = None
         self._kin_thread = None
 
@@ -387,8 +389,10 @@ class KineticMixin:
         job = dict(k["job"]) if k["job"] else None
         if job:
             job.pop("cancel", None)
-        return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": k["reference"], "kappa": k["kappa"],
-                "scale": k["scale"],
+        g = self._grp_or_none()
+        return {"datasets": [self._ds_info(d) for d in self._datasets()], "reference": g["reference"] if g else None,
+                "groups": [self._group_info(x) for x in k["groups"].values()], "group": g["id"] if g else None,
+                "kappa": k["kappa"], "scale": k["scale"],
                 "phase_model": k["phase_model"], "weight": k["weight"], "d_min": k["d_min"], "solvent": k["solvent"],
                 "level": k["level"], "radius": k["radius"], "fit": k["fit"],
                 "series": [{"dataset": x.kin_ds, "map": x.id, "delay": self.kin["datasets"][x.kin_ds]["delay"],
@@ -403,7 +407,8 @@ class KineticMixin:
     def _ds_info(self, d):
         return {"id": d["id"], "name": d["name"], "file": self._origin(d["path"]), "columns": d["columns"],
                 "delay": d["delay"], "delay_text": fmt_delay(d["delay"]) if d["delay"] is not None else "",
-                "use": d["use"], "reference": d["id"] == self.kin["reference"], "kappa2": d.get("kappa2"),
+                "use": d["use"], "reference": d["id"] == self._group_of(d)["reference"], "group": d["group"],
+                "kappa2": d.get("kappa2"),
                 "kappa2_source": d.get("kappa2_source"),
                 "map": next((x.id for x in self.maps.values() if getattr(x, "kin_ds", None) == d["id"]), None)}
 
@@ -424,17 +429,163 @@ class KineticMixin:
                 return d
         raise ValueError(f"no data set {spec!r} (data sets: {', '.join(d['name'] for d in self._datasets()) or 'none'})")
 
-    def _series(self):
+    def _series(self, group=None):
+        """The delay series of a group (default: the current one): its used data sets' maps, by delay."""
+        g = self._grp_or_none() if group is None else group
+        if g is None:
+            return []
         xs = [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]
-              and self.kin["datasets"][x.kin_ds]["use"]]             # unticked data sets leave series, traces and SVD
+              and self.kin["datasets"][x.kin_ds]["use"]             # unticked data sets leave series, traces and SVD
+              and self.kin["datasets"][x.kin_ds]["group"] == g["id"]]
         order = {d["id"]: i for i, d in enumerate(self._datasets())}
         return sorted(xs, key=lambda x: order[x.kin_ds])
 
-    def _current(self, series):
-        """The series pointer (slider, current delay, highlighted trace point); maps are shown or hidden separately."""
+    def _current(self, series, group=None):
+        """The series pointer of a group (slider, current delay, highlighted trace point); maps are shown or hidden
+        separately."""
         if not series:
             return None
-        return min(max(int(self.kin["index"]), 0), len(series) - 1)
+        g = self._grp_or_none() if group is None else group
+        return min(max(int(g["index"] if g else 0), 0), len(series) - 1)
+
+    # ---------------------------------------------------------------- groups
+    def _grp_or_none(self):
+        return self.kin["groups"].get(self.kin["group"])
+
+    def _grp(self, spec=None, create=False):
+        """A group by id or name (default: the current one, made when there is none and create is set). create: a
+        new group of that name if there is none."""
+        k = self.kin
+        if spec is None or spec == "":
+            g = self._grp_or_none()
+            if g is None:
+                g = next(iter(k["groups"].values()), None)
+                if g is None:
+                    if not create:
+                        raise ValueError("no group of data sets yet")
+                    g = self._group_new("series")
+                k["group"] = g["id"]
+            return g
+        if isinstance(spec, int) or (isinstance(spec, str) and spec.isdigit()):
+            if int(spec) in k["groups"]:
+                return k["groups"][int(spec)]
+        g = next((x for x in k["groups"].values() if x["name"] == spec), None)
+        if g is None:
+            if not create:
+                raise ValueError(f"no group {spec!r} (groups: {', '.join(x['name'] for x in k['groups'].values()) or 'none'})")
+            g = self._group_new(str(spec))
+        return g
+
+    def _group_new(self, name):
+        k = self.kin
+        g = {"id": k["next_group"], "name": name, "reference": None, "index": 0, "mixture": None, "mix_phases": False,
+             "mix_view": "observed", "mix_updated": None}
+        k["next_group"] += 1
+        k["groups"][g["id"]] = g
+        if k["group"] not in k["groups"]:
+            k["group"] = g["id"]
+        return g
+
+    def _group_of(self, d):
+        return self.kin["groups"][d["group"]]
+
+    def _members(self, g):
+        return [d for d in self._datasets() if d["group"] == g["id"]]
+
+    def _group_ref(self, g):
+        d = self.kin["datasets"].get(g["reference"])
+        return d if d is not None and d["group"] == g["id"] else None
+
+    def _group_auto_ref(self, g):
+        if self._group_ref(g) is None:
+            ref = next((d for d in self._members(g) if _REF_NAME.search(d["name"])), None)
+            g["reference"] = ref["id"] if ref else None
+
+    def _group_info(self, g):
+        ref = self._group_ref(g)
+        maps = [x for x in self._series_all() if self.kin["datasets"][x.kin_ds]["group"] == g["id"]]
+        return {"id": g["id"], "name": g["name"], "reference": g["reference"], "reference_name": ref["name"] if ref else None,
+                "shown": sum(1 for x in maps if x.visible),
+                "datasets": len(self._members(g)), "maps": len(self._series(g)), "current": g["id"] == self.kin["group"],
+                "mixture": g["mixture"], "mix_phases": g["mix_phases"], "mix_view": g["mix_view"]}
+
+    @command("Kinetic: a new group of data sets (an experiment of TorchRef's kinetic refinement: its own reference, its "
+             "own difference maps and delay series), e.g. a scan against its dark and a light/dark pair against its "
+             "dark. Data sets given move into it; it becomes the current group.",
+             {"name": ("string", "group name, e.g. scan, p3p5, p45"),
+              "datasets": ("array", "data sets to move into it (ids, names or files)"),
+              "reference": ("string", "its reference (dark): one of its data sets")})
+    def kinetic_group_new(self, name, datasets=None, reference=None):
+        if any(g["name"] == name for g in self.kin["groups"].values()):
+            raise ValueError(f"there is a group {name!r} already")
+        g = self._group_new(str(name))
+        self.kin["group"] = g["id"]
+        return self.kinetic_group_set(group=str(g["id"]), add=datasets, reference=reference)
+
+    @command("Kinetic: change a group: name, reference (one of its data sets), add (data sets moved into it), current "
+             "(make it the group the slider, traces, decomposition and mixed model use), mixture (the mixed model its "
+             "phases and calc / residual views come from; 0: the current mixed model), visible (show or hide all its "
+             "difference maps).",
+             {"group": ("string", "id or name (default: the current)"), "name": ("string", ""),
+              "reference": ("string", "data set"), "add": ("array", "data sets to move into it"),
+              "current": ("boolean", ""), "mixture": ("string", "mixed model id or name; 0 for the current one"),
+              "visible": ("boolean", "show / hide all its difference maps")})
+    def kinetic_group_set(self, group=None, name=None, reference=None, add=None, current=None, mixture=None,
+                          visible=None):
+        g = self._grp(group)
+        if name:
+            if any(x["name"] == name and x is not g for x in self.kin["groups"].values()):
+                raise ValueError(f"there is a group {name!r} already")
+            g["name"] = str(name)
+        moved = []
+        for spec in ([add] if isinstance(add, (str, int)) else (add or [])):
+            d = self._ds(spec)
+            old = self._group_of(d)
+            if old is not g:
+                d["group"] = g["id"]
+                if old["reference"] == d["id"]:
+                    old["reference"] = None
+                moved.append(d["id"])
+        if reference is not None:
+            d = self._ds(reference)
+            if d["group"] != g["id"]:
+                raise ValueError(f"{d['name']} is in group {self._group_of(d)['name']}, not {g['name']}")
+            g["reference"] = d["id"]
+        self._group_auto_ref(g)
+        if current:
+            self.kin["group"] = g["id"]
+        if mixture is not None:
+            g["mixture"] = None if str(mixture) in ("0", "") else self._mixture(mixture)["id"]
+        for x in [x for x in self.maps.values() if getattr(x, "kin_ds", None) in moved]:
+            self.close_map(x.id)                # its map was against the old group's reference
+        if visible is not None:
+            with self.lock:
+                for x in self._series_all():
+                    if self.kin["datasets"][x.kin_ds]["group"] == g["id"]:
+                        x.visible = bool(visible)
+                if visible:
+                    self._apply_level()
+        for x in self._series_all():
+            x.name = self._series_name(self.kin["datasets"][x.kin_ds])
+        if mixture is not None or current:
+            self._mix_apply()
+        self.push_maps()
+        self.push_kinetic()
+        return self._group_info(g)
+
+    @command("Kinetic: remove a group with its data sets and their difference maps.",
+             {"group": ("string", "id or name")})
+    def kinetic_group_remove(self, group):
+        g = self._grp(group)
+        ids = [d["id"] for d in self._members(g)]
+        if ids:
+            self.kinetic_remove_data([str(i) for i in ids])
+        self.kin["groups"].pop(g["id"], None)
+        if self.kin["group"] == g["id"]:
+            self.kin["group"] = next(iter(self.kin["groups"]), None)
+        self.push_maps()
+        self.push_kinetic()
+        return [self._group_info(x) for x in self.kin["groups"].values()]
 
     # ---------------------------------------------------------------- data sets
     @command("Kinetic: add data sets (MTZs with observed F/SIGF or I/SIGI), each with a delay. Delays are numbers in ps "
@@ -444,9 +595,13 @@ class KineticMixin:
               "delays": ("array", "delays, one per file (number in ps or text); null for none"),
               "names": ("array", "names, one per file (default: the file name without merged_ and .mtz)"),
               "columns": ("string", "observed columns 'F/SIGF' when a file has several sets"),
-              "reference": ("string", "the file or name that is the reference (dark)")})
-    def kinetic_add_data(self, paths, delays=None, names=None, columns=None, reference=None):
+              "reference": ("string", "the file or name that is the reference (dark) of their group"),
+              "group": ("string", "the group they go into (id or name; a new name makes a new group; default: the "
+                                  "current group)")})
+    def kinetic_add_data(self, paths, delays=None, names=None, columns=None, reference=None, group=None):
         from .recip import observed_sets
+
+        g = self._grp(group, create=True)
 
         if isinstance(paths, str):
             paths = [paths]
@@ -472,31 +627,36 @@ class KineticMixin:
                              if self._origin(d["path"]) == self._origin(local)), None)
                 if same:
                     same.update(name=name, delay=delay if delay is not None else same["delay"], columns=cols)
+                    if group is not None and same["group"] != g["id"]:
+                        self.kinetic_group_set(group=str(g["id"]), add=[str(same["id"])])
                     added.append(same["id"])
                     continue
                 d = {"id": self.kin["next"], "name": name, "path": local, "columns": cols.replace(",", "/"),
-                     "delay": delay, "use": True}
+                     "delay": delay, "use": True, "group": g["id"]}
                 self.kin["next"] += 1
                 self.kin["datasets"][d["id"]] = d
                 added.append(d["id"])
             except Exception as e:
                 errors.append(f"{p}: {e}")
         if reference is not None:
-            self.kin["reference"] = self._ds(reference)["id"]
-        elif self.kin["reference"] not in self.kin["datasets"]:
-            ref = next((d for d in self._datasets() if _REF_NAME.search(d["name"])), None)
-            self.kin["reference"] = ref["id"] if ref else None
+            r = self._ds(reference)
+            if r["group"] != g["id"]:
+                self.kinetic_group_set(group=str(g["id"]), add=[str(r["id"])])
+            g["reference"] = r["id"]
+        self._group_auto_ref(g)
         self.push_kinetic()
-        self.say(f"kinetic: {len(added)} data sets added" + (f"; not added: {'; '.join(errors)}" if errors else ""))
+        self.say(f"kinetic: {len(added)} data sets added to {g['name']}"
+                 + (f"; not added: {'; '.join(errors)}" if errors else ""))
         return {"added": [self._ds_info(self.kin["datasets"][i]) for i in added], "errors": errors,
-                "reference": self.kin["reference"]}
+                "group": g["name"], "reference": g["reference"]}
 
     @command("Kinetic: add every MTZ in a folder whose name matches a pattern (glob, e.g. 'merged_scan_positive_*.mtz') "
              "as data sets, delays from the names unless given in a CSV (columns name or file, and delay with a "
              "unit or delay_ps / delay_fs).",
              {"folder": ("string", "folder (local or host:/path)"), "pattern": ("string", "glob (default *.mtz)"),
-              "delays_csv": ("string", "optional CSV with delays"), "reference": ("string", "reference file or name")})
-    def kinetic_add_folder(self, folder, pattern="*.mtz", delays_csv=None, reference=None):
+              "delays_csv": ("string", "optional CSV with delays"), "reference": ("string", "reference file or name"),
+              "group": ("string", "the group they go into (default: the current group)")})
+    def kinetic_add_folder(self, folder, pattern="*.mtz", delays_csv=None, reference=None, group=None):
         import fnmatch
 
         rem = self.remotes.resolve(folder)
@@ -536,13 +696,17 @@ class KineticMixin:
                 n = os.path.basename(f)
                 stem = re.sub(r"^merged_", "", re.sub(r"\.mtz$", "", n, flags=re.I))
                 delays[i] = table.get(n, table.get(stem, table.get(re.sub(r"\.mtz$", "", n))))
-        return self.kinetic_add_data(files, delays=delays, reference=reference)
+        return self.kinetic_add_data(files, delays=delays, reference=reference, group=group)
 
-    @command("Kinetic: change a data set: name, delay, whether it is used, or make it the reference.",
+    @command("Kinetic: change a data set: name, delay, whether it is used, make it the reference of its group, or move "
+             "it to another group.",
              {"dataset": DS, "name": ("string", ""), "delay": ("string", "number in ps or text with a unit"),
-              "use": ("boolean", "used for difference maps"), "reference": ("boolean", "make it the reference")})
-    def kinetic_set_data(self, dataset, name=None, delay=None, use=None, reference=None):
+              "use": ("boolean", "used for difference maps"), "reference": ("boolean", "make it its group's reference"),
+              "group": ("string", "move it to this group (id or name; a new name makes a new group)")})
+    def kinetic_set_data(self, dataset, name=None, delay=None, use=None, reference=None, group=None):
         d = self._ds(dataset)
+        if group is not None and str(group) not in (str(d["group"]), self._group_of(d)["name"]):
+            self.kinetic_group_set(group=str(self._grp(group, create=True)["id"]), add=[str(d["id"])])
         if name:
             d["name"] = str(name)
         if delay is not None:
@@ -554,7 +718,7 @@ class KineticMixin:
                     if getattr(x, "kin_ds", None) == d["id"]:
                         x.visible = False
         if reference:
-            self.kin["reference"] = d["id"]
+            self._group_of(d)["reference"] = d["id"]
         for x in self.maps.values():          # the series map keeps its data set's name and delay
             if getattr(x, "kin_ds", None) == d["id"]:
                 x.name = self._series_name(d)
@@ -573,8 +737,9 @@ class KineticMixin:
             for x in [x for x in self.maps.values() if getattr(x, "kin_ds", None) == i]:
                 self.close_map(x.id)
             self.kin["datasets"].pop(i, None)
-        if self.kin["reference"] not in self.kin["datasets"]:
-            self.kin["reference"] = None
+        for g in self.kin["groups"].values():
+            if g["reference"] not in self.kin["datasets"]:
+                g["reference"] = None
         self.push_kinetic()
         return [self._ds_info(d) for d in self._datasets()]
 
@@ -641,23 +806,23 @@ class KineticMixin:
         return {key: k[key] for key in ("phase_model", "weight", "d_min", "solvent", "level", "radius", "fit")}
 
     # ---------------------------------------------------------------- difference maps
-    @command("Kinetic: difference maps of the used data sets against the reference with TorchRef (as "
-             "torchref.difference-map, no light model), on the phase model's phases. Runs in the background; maps "
-             "appear one by one as the delay series (cached: unchanged inputs are not computed again). wait=true "
-             "returns when all are done.",
-             {"datasets": ("array", "data sets (default: all used ones except the reference)"),
+    @command("Kinetic: difference maps of the used data sets, each against the reference of its group, with TorchRef "
+             "(as torchref.difference-map, no light model), on the phase model's phases. Runs in the background; maps "
+             "appear one by one as each group's delay series (cached: unchanged inputs are not computed again). "
+             "wait=true returns when all are done.",
+             {"datasets": ("array", "data sets (default: all used ones except the references)"),
               "wait": ("boolean", "return only when done")})
     def kinetic_difference_maps(self, datasets=None, wait=False):
         k = self.kin
         if self._kin_thread is not None and self._kin_thread.is_alive():
             raise ValueError("difference maps are being computed; wait or cancel (kinetic_cancel)")
-        if k["reference"] not in k["datasets"]:
-            raise ValueError("no reference data set: choose the dark (kinetic_set_data reference=true)")
-        ref = k["datasets"][k["reference"]]
-        todo = [self._ds(s) for s in datasets] if datasets else [d for d in self._datasets() if d["use"] and d is not ref]
-        todo = [d for d in todo if d is not ref]
+        refs = {g["id"]: self._group_ref(g) for g in k["groups"].values()}
+        todo = [self._ds(s) for s in datasets] if datasets else [d for d in self._datasets() if d["use"]]
+        todo = [d for d in todo if refs.get(d["group"]) is not None and d is not refs[d["group"]]]
         if not todo:
-            raise ValueError("no data sets besides the reference")
+            missing = [g["name"] for g in k["groups"].values() if refs[g["id"]] is None and self._members(g)]
+            raise ValueError("no data sets besides the references" + (
+                f"; no reference in {', '.join(missing)}: choose its dark (kinetic_set_data reference=true)" if missing else ""))
         mol = self.mol(k["phase_model"]) if k["phase_model"] in self.molecules else self.mol()
         k["phase_model"] = mol.id
         cache = os.path.join(self.workdir, ".moorlight", "kinetic")
@@ -677,16 +842,21 @@ class KineticMixin:
         k["job"] = job
         opts = dict(weight=k["weight"], d_min=k["d_min"], solvent=k["solvent"], cifs=list(self.cif_paths))
         cif_digests = [_digest(c) for c in opts["cifs"] if os.path.exists(c)]
-        ref_digest = _digest(ref["path"])
+        ref_digests = {}
 
         def run():
-            kd = self._kappa2(ref) if self.kin["kappa"] else None
+            kds = {}
             for d in todo:
                 if job["cancel"]:
                     break
                 job["current"] = d["name"]
                 self.push_kinetic()
+                ref = refs[d["group"]]
+                if ref["id"] not in kds:
+                    kds[ref["id"]] = self._kappa2(ref) if self.kin["kappa"] else None
+                kd = kds[ref["id"]]
                 try:
+                    ref_digest = ref_digests.setdefault(ref["id"], _digest(ref["path"]))
                     key = hashlib.sha1(json.dumps({
                         "v": CACHE_VERSION, "torchref": tr_version, "ref": ref_digest, "ref_cols": ref["columns"],
                         "data": _digest(d["path"]), "cols": d["columns"], "model": model_digest, "cif": cif_digests,
@@ -712,8 +882,10 @@ class KineticMixin:
             job["current"] = None
             took = time.time() - job["started"]
             known = [d for d in todo if d.get("kappa2")]
-            kap = (f"; κ² from half-sets: reference {kd:.2f}, data sets {min(d['kappa2'] for d in known):.2f} to "
-                   f"{max(d['kappa2'] for d in known):.2f}" if kd and known else
+            kd = next((v for v in kds.values() if v), None)
+            kap = (f"; κ² from half-sets: reference{'s' if len(kds) > 1 else ''} "
+                   f"{', '.join(f'{v:.2f}' for v in kds.values() if v)}, data sets {min(d['kappa2'] for d in known):.2f} "
+                   f"to {max(d['kappa2'] for d in known):.2f}" if kd and known else
                    "; no half-set merges found: sigmas as given" if self.kin["kappa"] and not known else "")
             job["message"] = (f"{job['done'] - len(job['failed'])} of {job['total']} difference maps "
                               f"({job['cached']} from the cache) in {took:.0f} s{kap}"
@@ -722,7 +894,7 @@ class KineticMixin:
             with self.lock:                      # nothing is shown until a delay is picked
                 self._apply_level()
                 self.push_maps()
-            if self._mix_active():               # the mixed model's phases / view again on the new maps
+            if any(self._mix_active(g) for g in self.kin["groups"].values()):   # mixed model phases / views again
                 try:
                     self._mix_apply()
                 except Exception as e:
@@ -732,7 +904,8 @@ class KineticMixin:
 
         self._kin_thread = threading.Thread(target=run, daemon=True, name="kinetic-difference-maps")
         self._kin_thread.start()
-        self.say(f"kinetic: difference maps of {len(todo)} data sets against {ref['name']} "
+        names = sorted({refs[d["group"]]["name"] for d in todo})
+        self.say(f"kinetic: difference maps of {len(todo)} data sets against {', '.join(names)} "
                  f"(phases of {mol.name}, {opts['weight']}, bulk solvent {'on' if opts['solvent'] else 'off'})")
         if wait:
             self.lock.release()              # commands run under the session lock; the worker needs it per map
@@ -794,10 +967,11 @@ class KineticMixin:
 
     def _apply_kappa(self):
         """The series maps' noise after a change of the kappa option (levels in noise SD follow)."""
-        ref = self.kin["datasets"].get(self.kin["reference"])
         for x in self._series_all():
             if self.kin["kappa"]:
-                x.kappa_l = self._kappa2(self.kin["datasets"][x.kin_ds])
+                d = self.kin["datasets"][x.kin_ds]
+                ref = self._group_ref(self._group_of(d))
+                x.kappa_l = self._kappa2(d)
                 x.kappa_d = self._kappa2(ref) if ref else None
             x.kappa2 = self._noise_factor(x)
             x.noise = x.noise_sigmas * np.sqrt(x.kappa2)
@@ -808,7 +982,8 @@ class KineticMixin:
         return [x for x in self.maps.values() if getattr(x, "kin_ds", None) in self.kin["datasets"]]
 
     def _series_name(self, d):
-        return f"Δ {fmt_delay(d['delay'])} · {d['name']}" if d["delay"] is not None else f"Δ {d['name']}"
+        name = f"Δ {fmt_delay(d['delay'])} · {d['name']}" if d["delay"] is not None else f"Δ {d['name']}"
+        return name + (f" [{self._group_of(d)['name']}]" if len(self.kin["groups"]) > 1 else "")
 
     def _add_series_map(self, d, mtz_path, weight, kl=None, kd=None):
         mtz = gemmi.read_mtz_file(mtz_path)
@@ -909,7 +1084,7 @@ class KineticMixin:
         i = min(max(i, 0), len(series) - 1)
         if level is not None:
             self.kin["level"] = max(1e-3, float(level))
-        self.kin["index"] = i
+        self._grp()["index"] = i
         if show:
             self._show_only(series[i])         # one kinetic difference map at a time
         run_changed = self._run_follow(series[i])
@@ -1265,11 +1440,15 @@ class KineticMixin:
         return x
 
     def _series_follow_run(self, key):
-        """The series pointer moves to the data set of the same name as the run's selection (maps untouched)."""
-        series = self._series()
-        j = next((n for n, x in enumerate(series) if self.kin["datasets"][x.kin_ds]["name"] == key), None)
-        if j is not None:
-            self.kin["index"] = j
+        """The series pointer moves to the data set of the same name as the run's selection, in whichever group it is
+        (that group becomes current; maps untouched)."""
+        for g in self.kin["groups"].values():
+            series = self._series(g)
+            j = next((n for n, x in enumerate(series) if self.kin["datasets"][x.kin_ds]["name"] == key), None)
+            if j is not None:
+                g["index"] = j
+                self.kin["group"] = g["id"]
+                return
 
     def _run_follow(self, x):
         """The run's selection moves to the data set of the same name as series map x; its map switches to that data
@@ -1332,7 +1511,8 @@ class KineticMixin:
                 d = self.kin["datasets"][x.kin_ds]
                 on = self.kin["kappa"]
                 rows.append(dict(name=d["name"], delay=d["delay"], mtz=x.path, f="dF", w=w, sl="SIGFo_light",
-                                 sd="SIGFo_dark", phi="PHDELWT", dark="reference", experiment=None,
+                                 sd="SIGFo_dark", phi="PHDELWT", dark=f"reference of {self._group_of(d)['name']}",
+                                 experiment=None,
                                  kl=(getattr(x, "kappa_l", None) or 1.0) if on else 1.0,
                                  kd=(getattr(x, "kappa_d", None) or 1.0) if on else 1.0))
         else:
@@ -1535,35 +1715,56 @@ class KineticMixin:
 
     # ---------------------------------------------------------------- manifests
     def _kinetic_from_manifest(self, k, R, errors):
-        """The manifest's "kinetic" block: data sets, reference, phase model, options; compute (default true)."""
+        """The manifest's "kinetic" block: groups of data sets (each with its reference), phase model, options; compute
+        (default true). groups may also be TorchRef's {name: [dark, light, ...]} (as in a kinetic run's history.json)."""
         ds = k.get("datasets") or []
-        ref_name = None
+        groups = k.get("groups") or []
+        if isinstance(groups, dict):                       # TorchRef: {experiment: [dark, light, ...]}
+            groups = [{"name": n, "datasets": list(v)} for n, v in groups.items()]
+        member = {}                                        # data set name -> (group, is its reference)
+        for ge in groups:
+            for i, n in enumerate(ge.get("datasets") or []):
+                member[n] = (ge["name"], i == 0)
         if ds:
-            paths = [R(e["path"]) for e in ds]
-            res = self.kinetic_add_data(paths, delays=[e.get("delay") for e in ds], names=[e.get("name") for e in ds],
-                                        columns=k.get("columns"))
-            errors += [f"kinetic data set {m}" for m in res["errors"]]
+            by_group = {}
             for e in ds:
-                if e.get("reference") or e.get("use") is False or e.get("columns") or e.get("kappa2") is not None:
-                    try:
-                        d = self._ds(R(e["path"]))
-                    except ValueError:
-                        continue
-                    if e.get("columns"):
-                        d["columns"] = e["columns"].replace(",", "/")
-                    if e.get("use") is False:
-                        d["use"] = False
-                    if e.get("kappa2") is not None:
-                        d["kappa2"], d["kappa2_source"] = float(e["kappa2"]), "set"
-                    if e.get("reference"):
-                        ref_name = d["id"]
-        if k.get("reference") is not None:
+                g = e.get("group") or member.get(e.get("name"), (None,))[0] or "series"
+                by_group.setdefault(g, []).append(e)
+            for gname, es in by_group.items():
+                res = self.kinetic_add_data([R(e["path"]) for e in es], delays=[e.get("delay") for e in es],
+                                            names=[e.get("name") for e in es], columns=k.get("columns"), group=gname)
+                errors += [f"kinetic data set {m}" for m in res["errors"]]
+            for e in ds:
+                try:
+                    d = self._ds(R(e["path"]))
+                except ValueError:
+                    continue
+                if e.get("columns"):
+                    d["columns"] = e["columns"].replace(",", "/")
+                if e.get("use") is False:
+                    d["use"] = False
+                if e.get("kappa2") is not None:
+                    d["kappa2"], d["kappa2_source"] = float(e["kappa2"]), "set"
+                if e.get("reference") or member.get(d["name"], (None, False))[1]:
+                    self._group_of(d)["reference"] = d["id"]
+        if k.get("reference") is not None:                 # older sessions: one reference
             try:
-                ref_name = self._ds(R(k["reference"]) if "/" in str(k["reference"]) else k["reference"])["id"]
+                d = self._ds(R(k["reference"]) if "/" in str(k["reference"]) else k["reference"])
+                self._group_of(d)["reference"] = d["id"]
             except ValueError as e:
                 errors.append(f"kinetic reference: {e}")
-        if ref_name is not None:
-            self.kin["reference"] = ref_name
+        for ge in groups:                                  # current group and its use of a mixed model
+            g = next((x for x in self.kin["groups"].values() if x["name"] == ge["name"]), None)
+            if g is None:
+                continue
+            if ge.get("mixture"):
+                try:
+                    g["mixture"] = self._mixture(ge["mixture"])["id"]
+                except ValueError as e:
+                    errors.append(f"kinetic group {g['name']}: {e}")
+            g["mix_phases"], g["mix_view"] = bool(ge.get("phases")), ge.get("view", "observed")
+            if ge.get("current"):
+                self.kin["group"] = g["id"]
         pm = k.get("phase_model")
         if pm is not None:
             m = next((m for m in self.molecules.values() if m.name == pm), None)
@@ -1582,14 +1783,16 @@ class KineticMixin:
                 self.kinetic_open_run(R(k["run"]))
             except Exception as e:
                 errors.append(f"kinetic run {k['run']}: {type(e).__name__}: {e}")
-        if k.get("mixture"):                     # applied once the difference maps are there
+        if k.get("mixture"):                     # older sessions: one series' use of the mixed model
             mx = k["mixture"]
-            if mx.get("dark") and mx.get("light"):          # older sessions kept the mixed model here
+            if mx.get("dark") and mx.get("light"):          # ... and the mixed model itself
                 self._mixtures_from_manifest([{**mx, "current": True}], errors)
-            self.kin["mix_phases"] = bool(mx.get("phases"))
-            self.kin["mix_view"] = mx.get("view", "observed") if self._mixc() else "observed"
+            g = self._grp_or_none()
+            if g is not None and self._mixc():
+                g["mix_phases"], g["mix_view"] = bool(mx.get("phases")), mx.get("view", "observed")
         self.push_kinetic()
-        if k.get("compute", True) and self.kin["reference"] in self.kin["datasets"] and len(self.kin["datasets"]) > 1:
+        ready = any(self._group_ref(g) and len(self._members(g)) > 1 for g in self.kin["groups"].values())
+        if k.get("compute", True) and ready:
             if self.kin["phase_model"] is None and not self.molecules:
                 errors.append("kinetic: no model for the phases; difference maps not computed")
             else:
@@ -1605,18 +1808,31 @@ class KineticMixin:
         if k["d_min"]:
             out["d_min"] = k["d_min"]
         for d in self._datasets():
-            e = {"path": rel(d["path"]), "name": d["name"], "delay": d["delay"], "columns": d["columns"]}
-            if d["id"] == k["reference"]:
+            g = self._group_of(d)
+            e = {"path": rel(d["path"]), "name": d["name"], "delay": d["delay"], "columns": d["columns"],
+                 "group": g["name"]}
+            if d["id"] == g["reference"]:
                 e["reference"] = True
             if not d["use"]:
                 e["use"] = False
             if d.get("kappa2_source") == "set":
                 e["kappa2"] = d["kappa2"]
             out["datasets"].append(e)
+        # groups as TorchRef's kinetic refinement lists them (reference first), with how each uses a mixed model
+        out["groups"] = []
+        for g in k["groups"].values():
+            ref = self._group_ref(g)
+            ge = {"name": g["name"], "datasets": ([ref["name"]] if ref else [])
+                  + [d["name"] for d in self._members(g) if d is not ref]}
+            if g["id"] == k["group"]:
+                ge["current"] = True
+            if g["mixture"] in self.mixtures:
+                ge["mixture"] = self.mixtures[g["mixture"]]["name"]
+            if g["mix_phases"] or g["mix_view"] != "observed":
+                ge["phases"], ge["view"] = g["mix_phases"], g["mix_view"]
+            out["groups"].append(ge)
         if k["phase_model"] in self.molecules:
             out["phase_model"] = self.molecules[k["phase_model"]].name
         if k["run"]:
             out["run"] = rel(k["run"]["path"])
-        if k["mix_phases"] or k["mix_view"] != "observed":     # the use of the current mixed model (see "mixtures")
-            out["mixture"] = {"phases": k["mix_phases"], "view": k["mix_view"]}
         return out

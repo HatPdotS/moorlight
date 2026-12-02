@@ -32,7 +32,7 @@ import gemmi
 import numpy as np
 
 from .commands import command
-from .kinetic import _digest, model_fcalc
+from .kinetic import _digest
 from .maps import XMap, map_from_mtz
 
 ALTLOCS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -88,6 +88,25 @@ def write_mixture_mtz(src, dst, keys, dfc, alpha, phases):
     return float((dphi * fc).sum() / fc.sum()) if fc.sum() > 0 else 0.0
 
 
+def component_fcalcs(model_paths, cifs, hkl, d_min):
+    """TorchRef's ModelCollection over these models (the base models a mixed model shares): their structure factors
+    at hkl, as the models compute them (no scale, no solvent), shape (models, reflections)."""
+    import warnings
+
+    import torch
+    from torchref.cli._common import load_model
+    from torchref.model.model_collection import ModelCollection
+
+    from . import recip
+
+    with recip._lock, recip._torchref_default_device(torch.device("cpu")), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mc = ModelCollection([load_model(p, max_res=d_min, device="cpu", cif=list(cifs) or None) for p in model_paths])
+        with torch.no_grad():
+            f = mc.compute_component_fcalcs(torch.as_tensor(np.asarray(hkl), dtype=torch.int64))
+    return f.cpu().numpy().astype(np.complex128)
+
+
 def mixed_structure(dark: gemmi.Structure, light: gemmi.Structure, alpha: float, tol=1e-3):
     """One structure with alternative conformers for the residues where light differs from dark (positions, B or
     occupancies): the dark's conformers (a residue without altlocs becomes A) at occupancy x (1 - alpha), the light's
@@ -126,8 +145,8 @@ def mixed_structure(dark: gemmi.Structure, light: gemmi.Structure, alpha: float,
 
 
 class MixtureMixin:
-    """The Session's mixed models (self.mixtures, the current one self.mix_current); see the module doc. The Kinetic
-    tab's use of the current one (phases, view) is in self.kin: mix_phases, mix_view, mix_updated."""
+    """The Session's mixed models (self.mixtures, the current one self.mix_current); see the module doc. Each group of
+    data sets (Kinetic tab) uses one: its own (group["mixture"]) or the current one, with its own phases / view."""
 
     def _mixture_init(self):
         self.mixtures: dict[int, dict] = {}
@@ -152,8 +171,15 @@ class MixtureMixin:
             raise ValueError(f"no mixed model {spec}")
         return mx
 
-    def _mix_active(self):
-        return bool(self._mixc() and (self.kin.get("mix_phases") or self.kin.get("mix_view", "observed") != "observed"))
+    def _group_mixture(self, g):
+        """The mixed model a group uses: its own, else the current one."""
+        if g is None:
+            return None
+        return self.mixtures.get(g["mixture"]) if g["mixture"] in self.mixtures else self._mixc()
+
+    def _mix_active(self, g=None):
+        g = self._grp_or_none() if g is None else g
+        return bool(g and self._group_mixture(g) and (g["mix_phases"] or g["mix_view"] != "observed"))
 
     def _mx_info(self, mx):
         name = lambda i: self.molecules[i].name if i in self.molecules else None  # noqa: E731
@@ -170,13 +196,13 @@ class MixtureMixin:
         self.broadcast({"type": "mixtures", **self.mixtures_state()})
 
     def _mix_info(self):
-        """The current mixed model with the Kinetic tab's use of it (for the kinetic state)."""
-        mx = self._mixc()
+        """The current group's mixed model with the group's use of it (for the kinetic state)."""
+        g = self._grp_or_none()
+        mx = self._group_mixture(g)
         if mx is None:
             return None
-        k = self.kin
-        return {**self._mx_info(mx), "phases": bool(k.get("mix_phases")), "view": k.get("mix_view", "observed"),
-                "updated": k.get("mix_updated")}
+        return {**self._mx_info(mx), "phases": bool(g["mix_phases"]), "view": g["mix_view"],
+                "updated": g["mix_updated"], "own": g["mixture"] in self.mixtures}
 
     def _mix_default_alpha(self):
         run = self.kin.get("run") or {}
@@ -290,45 +316,49 @@ class MixtureMixin:
             self.mixture_set(dark=dark, light=light, alpha=alpha, new_light=new_light)
         return self._mix_info()
 
-    @command("Kinetic: the delay series stops using the mixed model: TorchRef's maps again (phase model phases, "
-             "observed). The mixed models and their models stay.", {})
+    @command("Kinetic: the current group's delay series stops using a mixed model: TorchRef's maps again (phase model "
+             "phases, observed). The mixed models and their models stay.", {})
     def kinetic_mixture_off(self):
-        k = self.kin
-        k["mix_phases"], k["mix_view"], k["mix_updated"] = False, "observed", None
+        g = self._grp()
+        g["mix_phases"], g["mix_view"], g["mix_updated"] = False, "observed", None
         self._mix_apply()
         self.push_kinetic()
         return "ok"
 
-    @command("Kinetic: re-phase the difference maps of the delay series. source 'mixture': the phases of the current "
-             "mixed model F_dark + alpha (F_light - F_dark) with its current coordinates (the observed amplitudes stay "
-             "as they are; nothing is re-scaled); 'dark': back to the phase model's phases, as TorchRef computed them.",
+    @command("Kinetic: re-phase the difference maps of the current group's delay series. source 'mixture': the phases "
+             "of its mixed model F_dark + alpha (F_light - F_dark) with the current coordinates (the observed "
+             "amplitudes stay as they are; nothing is re-scaled); 'dark': back to the phase model's phases, as "
+             "TorchRef computed them.",
              {"source": ("string", "mixture (default) or dark")})
     def kinetic_update_phases(self, source="mixture"):
         if source not in ("mixture", "dark"):
             raise ValueError("source is mixture or dark")
-        mx = self._mixc()
+        g = self._grp()
+        mx = self._group_mixture(g)
         if source == "mixture" and mx is None:
             raise ValueError("no mixed model: set one up first (mixture_new)")
-        self.kin["mix_phases"] = source == "mixture"
+        g["mix_phases"] = source == "mixture"
         t = time.time()
         shift = self._mix_apply()
-        self.kin["mix_updated"] = time.strftime("%H:%M") if source == "mixture" else None
+        g["mix_updated"] = time.strftime("%H:%M") if source == "mixture" else None
         msg = (f"phases of {mx['name']} (α {100 * mx['alpha']:.3g} %): mean phase shift {shift:.2f}° (weighted by "
-               f"|F_dark|) over {len(self._series_all())} maps in {time.time() - t:.1f} s" if source == "mixture"
+               f"|F_dark|) over the {len(self._series(g))} maps of {g['name']} in {time.time() - t:.1f} s"
+               if source == "mixture"
                else "phases of the phase model again")
         self.say("kinetic: " + msg)
         self.push_kinetic()
         return {"message": msg, "phase_shift": shift}
 
-    @command("Kinetic: what the delay series maps show: observed (the data set's difference), calc (the current mixed "
-             "model's |F_mix| - |F_dark|, same weight and phases) or residual (observed - calc). Levels and traces "
-             "follow.", {"view": ("string", "observed | calc | residual")})
+    @command("Kinetic: what the current group's delay series maps show: observed (the data set's difference), calc "
+             "(its mixed model's |F_mix| - |F_dark|, same weight and phases) or residual (observed - calc). Levels and "
+             "traces follow.", {"view": ("string", "observed | calc | residual")})
     def kinetic_series_view(self, view):
         if view not in VIEWS:
             raise ValueError(f"view is one of {', '.join(VIEWS)}")
-        if view != "observed" and self._mixc() is None:
+        g = self._grp()
+        if view != "observed" and self._group_mixture(g) is None:
             raise ValueError("calc and residual need a mixed model (mixture_new)")
-        self.kin["mix_view"] = view
+        g["mix_view"] = view
         self._mix_apply()
         self.push_kinetic()
         return {"view": view}
@@ -338,7 +368,9 @@ class MixtureMixin:
              {"mixture": ("string", "id or name (default: the current)"), "show": ("boolean", "show it (default true)")},
              view_only=True)
     def kinetic_fcalc_map(self, mixture=None, show=True):
-        mx = self._mixture(mixture)
+        mx = self._mixture(mixture) if mixture is not None else self._group_mixture(self._grp())
+        if mx is None:
+            raise ValueError("no mixed model (mixture_new)")
         x = self._mix_fcalc_map(mx)
         if show:
             x.visible = True
@@ -383,13 +415,13 @@ class MixtureMixin:
                                      if o is not mx and o["dark"] == mx["dark"] and o.get("dark_style")), None)
 
     def _mix_changed(self, series_too, mx=None):
-        """After a mixed model changed: difference refinement's dark follows the current one; the series (when it
-        uses the current one, or it changed) and Fcalc maps are redone."""
+        """After a mixed model changed: difference refinement's dark follows the current one; the groups' series that
+        use a mixed model and the Fcalc maps are redone."""
         cur = self._mixc()
         if cur is not None and self.dark_model != cur["dark"]:
             self.dark_model = cur["dark"]
         self.push_rsr_settings()
-        if series_too or (cur is not None and mx is cur and self._mix_active()):
+        if series_too or any(self._mix_active(g) for g in self.kin["groups"].values()):
             self._mix_apply()
         for m in ([mx] if mx is not None and mx is not cur else []):
             if m["fcalc_map"] in self.maps:
@@ -449,8 +481,8 @@ class MixtureMixin:
             cache_d = self._mix_calcs = {}
         c = cache_d.get(key)
         if c is None:
-            hkl = keys_hkl(keys)
-            dfc = model_fcalc(files[1], cifs, hkl, d_min) - model_fcalc(files[0], cifs, hkl, d_min)
+            f = component_fcalcs(files, cifs, keys_hkl(keys), d_min)      # [dark, light]
+            dfc = f[1] - f[0]
             if len(cache_d) > 8:
                 cache_d.clear()
             c = cache_d[key] = {"keys": keys, "dfc": dfc}
@@ -467,34 +499,41 @@ class MixtureMixin:
             self._set_level(x)
 
     def _mix_apply(self):
-        """Every series map from its MTZ for the current mixed model's phases and view (or TorchRef's again); the
-        morph and the current mixed model's Fcalc map follow. Returns the mean phase shift (degrees)."""
-        mx = self._mixc()
-        active = self._mix_active()
-        series = self._series_all()
-        for x in series:
+        """Every group's series maps from their MTZs for the group's mixed model's phases and view (or TorchRef's
+        again); the morph and the current group's Fcalc map follow. Returns the current group's mean phase shift
+        (degrees)."""
+        everything = self._series_all()
+        for x in everything:
             if not getattr(x, "base_path", None):
                 x.base_path = x.path
-        shifts = []
-        if active:
-            keys, dfc = self._mix_dfc([x.base_path for x in series], mx)
-        for x in series:
-            if active:
-                dst = os.path.join(os.path.dirname(x.base_path), "mixture.mtz")
-                shifts.append(write_mixture_mtz(x.base_path, dst, keys, dfc, mx["alpha"], self.kin["mix_phases"]))
-                self._series_reload(x, dst, VIEW_COL[self.kin["mix_view"]])
-            elif x.path != x.base_path or (x.f or "").split("*")[0] != "dF":
-                self._series_reload(x, x.base_path, "dF")
+        cur = self._grp_or_none()
+        shift = 0.0
+        for g in self.kin["groups"].values():
+            maps = [x for x in everything if self.kin["datasets"][x.kin_ds]["group"] == g["id"]]
+            mx, active = self._group_mixture(g), self._mix_active(g)
+            shifts = []
+            if active:      # the reflections of every group, so groups sharing a mixed model share one calculation
+                keys, dfc = self._mix_dfc([x.base_path for x in everything], mx)
+            for x in maps:
+                if active:
+                    dst = os.path.join(os.path.dirname(x.base_path), f"mixture_g{g['id']}.mtz")
+                    shifts.append(write_mixture_mtz(x.base_path, dst, keys, dfc, mx["alpha"], g["mix_phases"]))
+                    self._series_reload(x, dst, VIEW_COL[g["mix_view"]])
+                elif x.path != x.base_path or (x.f or "").split("*")[0] != "dF":
+                    self._series_reload(x, x.base_path, "dF")
+            if g is cur and shifts:
+                shift = float(np.mean(shifts))
         mm = next((m for m in self.maps.values() if getattr(m, "kin_morph", False)), None)
         if mm is not None and getattr(mm, "morph_weights", None):
             try:
                 self.kinetic_morph(mm.morph_weights, label=mm.name, show=False)
             except Exception:
                 pass
+        mx = self._group_mixture(cur)
         if mx is not None and mx["fcalc_map"] in self.maps:
             self._mix_fcalc_map(mx)
         self.push_maps()
-        return float(np.mean(shifts)) if shifts else 0.0
+        return shift
 
     def _mix_fcalc_map(self, mx):
         series = self._series()

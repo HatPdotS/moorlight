@@ -63,6 +63,11 @@ SYSTEM += ("Mixed models (session objects, listed in Models): mixture_new makes 
            "kinetic_series_view shows the series as observed, calc (the model's difference) or residual; "
            "kinetic_update_phases re-phases the observed amplitudes with the mixed model (source=dark goes back); "
            "kinetic_fcalc_map shows its Fcalc.\n")
+SYSTEM += ("Groups of data sets (Kinetic tab), as TorchRef's kinetic refinement has them ({experiment: [dark, light, "
+           "...]}): each group has its own reference (dark), difference maps and delay series, e.g. a scan and light/dark "
+           "pairs. kinetic_add_data group=<name> adds to a group (a new name makes one), kinetic_group_new / "
+           "kinetic_group_set (name, reference, add, current, mixture) / kinetic_group_remove manage them; the slider, "
+           "traces, decomposition and the calc / residual views act on the current group.\n")
 SYSTEM += _tour_guidance()
 
 

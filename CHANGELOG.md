@@ -2,6 +2,12 @@
 
 ## 0.4.0 (unreleased)
 
+- **Groups of data sets** in the Kinetic tab, as TorchRef's kinetic refinement has them (an experiment with its own
+  dark): each its own reference, difference maps and delay series; one current group (slider, traces, decomposition,
+  calc / residual); foldable headings, rename, move a data set between groups, New group; per-group mixed model with
+  its own phases and view (`kinetic_group_new`, `kinetic_group_set`, `kinetic_group_remove`, `group=` on
+  `kinetic_add_data` / `kinetic_set_data`). Session files keep them (`kinetic.groups`, reference first; TorchRef's
+  `{experiment: [dark, ...]}` is read too). Mixed models' structure factors come from TorchRef's `ModelCollection`.
 - **Mixed models are session objects** (`mixture_new`, `mixture_set`, `mixture_close`, `mixture_write`): listed in
   Models after the models with their components, ● current, a tick for both models, α, PDB (one model with altlocs:
   dark at 1 − α, light at α where they differ) and close; several can exist and share models; D / L and the Kinetic tab

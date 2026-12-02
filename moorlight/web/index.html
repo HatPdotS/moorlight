@@ -197,9 +197,9 @@
       </div>
       <div id="tab-kinetic" class="tab hidden">
         <h3 class="h3-row"><button id="kin-ds-toggle" class="fold" aria-expanded="true" aria-controls="kin-ds" title="Fold or unfold the list">▾</button>Data sets
-          <span class="hint"><span id="kin-ds-count"></span> · tick: show the map · ● reference · ▸ controls and details</span></h3>
+          <span class="hint"><span id="kin-ds-count"></span> · groups, each against its own reference · tick: show the map · ● reference · ▸ controls and details</span></h3>
         <div id="kin-ds"></div>
-        <div class="row" id="kin-ds-actions"><button id="kin-add">Add data…</button><button id="kin-clear" title="Remove every data set and its difference map">Remove all</button></div>
+        <div class="row" id="kin-ds-actions"><button id="kin-add" title="Add MTZs to the current group">Add data…</button><button id="kin-group-new" title="A new group of data sets (its own reference, difference maps and delay series), e.g. a light/dark pair; it becomes current, and Add data… fills it">New group</button><button id="kin-clear" title="Remove every data set and its difference map">Remove all</button></div>
         <h3>Difference maps <span class="hint">TorchRef, as torchref.difference-map</span></h3>
         <div class="row"><label style="width:62px" title="its phases, fitted to the reference data, carry the maps">phases</label><select id="kin-model" style="flex:1"></select></div>
         <div class="row"><label style="width:62px">weight</label><select id="kin-weight">
@@ -209,7 +209,7 @@
           <label title="off: the sigmas are trusted (TorchSX merges). On: scale each data set's sigmas by kappa, measured from its half-set merges (name_half1.mtz / name_half2.mtz next to it)"><input type="checkbox" id="kin-kappa"> κ from half-sets</label></div>
         <div class="row"><button id="kin-compute">Compute difference maps</button><button id="kin-cancel" class="hidden">Cancel</button></div>
         <div id="kin-job" class="hint"></div>
-        <h3>Delay series</h3>
+        <h3>Delay series <span class="hint" id="kin-series-group"></span></h3>
         <div class="row kin-series"><button id="kin-prev" title="Previous delay ([)">◀</button>
           <input type="range" id="kin-slider" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Delay">
           <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button>
@@ -225,6 +225,7 @@
           <select id="kin-scale" title="what the level is measured in; switching keeps the shown contour where it is">
             <option value="noise">noise SD (sigmas)</option><option value="rms">map rms</option><option value="dark">× dark rms</option></select></div>
         <h3>Mixed model <span class="hint" id="kin-mix-sum"></span></h3>
+        <div class="row"><label style="width:62px" title="the mixed model the current group's phases and calc / residual views come from">for group</label><select id="kin-mix-for" style="flex:1" aria-label="Mixed model of the current group"></select></div>
         <div id="kin-mix-models" title="the current mixed model (as in Models): its dark state (by default the phase model, from which the difference maps' F_dark was computed) and its light state (difference refinement moves it, with the dark as reference); D and L on any model's row set them"></div>
         <div class="row"><button id="kin-mix-new" title="a new mixed model, or a new light copy of the current one's dark">New mixed model</button>
           <button id="kin-mix-phases" title="re-phase the difference maps with the mixed model: the observed amplitudes stay, the phases become those of F_dark + α·(F_light − F_dark) with the current coordinates">Update phases</button>

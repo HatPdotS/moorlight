@@ -2010,7 +2010,8 @@ function renderKinMixModels() {
   const box = $("#kin-mix-models");
   if (!box) return;
   box.innerHTML = "";
-  const mx = curMix();
+  const own = KIN.st?.mix?.own ? (S.mixtures || []).find((x) => x.id === KIN.st.mix.id) : null;
+  const mx = own || curMix();     // the current group's mixed model
   if (mx) { box.appendChild(mixItem(mx, "kin", true)); return; }
   box.innerHTML = `<div class="hint">No mixed model: New mixed model (the dark state, else the phase model, and a copy of it as the light), or L on a model's row</div>`;
 }
@@ -2911,7 +2912,7 @@ $("#slice-atoms").addEventListener("click", async () => {
 // The Kinetic tab: data sets along a delay axis (one is the reference), TorchRef difference maps of each against it
 // (server: kinetic.py), the delay series of those maps (one shown at a time, one level in noise SD for all), and a
 // site trace: the series maps' mean in a sphere at a clicked atom against delay, with a fit.
-const KIN = { st: null, playing: false, logX: false, draft: new Map(), open: new Set(), folded: false };
+const KIN = { st: null, playing: false, logX: false, draft: new Map(), open: new Set(), folded: false, gfold: new Set() };
 try { KIN.folded = localStorage.getItem("moorlight.kinFolded") === "1"; } catch {}
 try { KIN.logX = localStorage.getItem("moorlight.kinLog") === "1"; } catch {}
 function fmtDelay(ps) {
@@ -2943,13 +2944,58 @@ function renderKinDatasets() {
   for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "kin");
   $("#kin-ds-toggle").textContent = KIN.folded ? "▸" : "▾";
   $("#kin-ds-toggle").setAttribute("aria-expanded", String(!KIN.folded));
-  $("#kin-ds-count").textContent = st.datasets.length ? `${st.datasets.length}` : "";
+  const ng = st.groups?.length || 0;
+  $("#kin-ds-count").textContent = st.datasets.length ? `${st.datasets.length} in ${ng} group${ng === 1 ? "" : "s"}` : "";
   box.classList.toggle("hidden", KIN.folded);
   $("#kin-ds-actions").classList.toggle("hidden", KIN.folded);
   if (KIN.folded) return;
   const focused = document.activeElement?.closest?.("#kin-ds") ? document.activeElement.dataset.key : null;
-  box.innerHTML = st.datasets.length ? "" : `<div class="hint">No data sets yet: Add data… (MTZs with F/SIGF, one per delay, and the dark).</div>`;
-  for (const d of st.datasets) {
+  box.innerHTML = st.datasets.length || ng ? "" : `<div class="hint">No data sets yet: Add data… (MTZs with F/SIGF, one per delay, and the dark).</div>`;
+  // groups (as TorchRef's kinetic refinement: an experiment with its own dark): a heading that folds, a tick that
+  // shows / hides all its maps, its name (click: the current group; double-click: rename), ×; under it its data sets
+  for (const g of st.groups || []) {
+    const gf = KIN.gfold.has(g.id);
+    const head = document.createElement("div");
+    head.className = "item kin-ghead" + (g.current ? " kin-gcur" : "");
+    head.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${!gf}" title="${gf ? "Unfold" : "Fold"} this group">${gf ? "▸" : "▾"}</button>` +
+      `<input type="checkbox" title="show / hide all its difference maps">` +
+      `<span class="name kin-gname"></span><span class="hint kin-gsum"></span>` +
+      `<button type="button" title="Remove this group, its data sets and their difference maps">×</button>`;
+    const [fold, rm] = head.querySelectorAll("button");
+    const gname = head.querySelector(".kin-gname");
+    gname.textContent = g.name;
+    gname.title = (g.current ? "the current group: the delay series, slider, traces, decomposition and mixed model use it"
+      : "click: make it the current group (the delay series, slider, traces, decomposition and mixed model)") + " · double-click: rename";
+    const all = head.querySelector("input");
+    // its maps' ticks in this browser (they may be ahead of the server)
+    const gm = st.datasets.filter((x) => x.group === g.id && x.map != null).map((x) => S.maps.get(x.map)).filter(Boolean);
+    const nShown = gm.filter((m) => m.info.visible).length;
+    all.checked = gm.length > 0 && nShown === gm.length;
+    all.indeterminate = nShown > 0 && nShown < gm.length;
+    all.disabled = !gm.length;
+    all.onchange = () => {
+      for (const m of gm) { m.info.visible = all.checked; m.lastCenter = null; }
+      applyMapVisibility(); scheduleContour(true); pushView(); redraw();
+      mapPanelsChanged("kin");
+      cmd("kinetic_group_set", { group: String(g.id), visible: all.checked }).catch(() => {});
+    };
+    head.querySelector(".kin-gsum").textContent = `${g.reference_name ? `ref ${g.reference_name}` : "no reference: ● on its dark"} · ` +
+      `${g.maps} map${g.maps === 1 ? "" : "s"}`;
+    fold.onclick = () => { if (KIN.gfold.has(g.id)) KIN.gfold.delete(g.id); else KIN.gfold.add(g.id); renderKinDatasets(); };
+    gname.onclick = () => { if (!g.current) cmd("kinetic_group_set", { group: String(g.id), current: true }).catch(() => {}); };
+    gname.ondblclick = () => {
+      const inp = document.createElement("input");
+      inp.value = g.name; inp.className = "kin-gname-edit"; inp.spellcheck = false;
+      gname.replaceWith(inp); inp.focus(); inp.select();
+      const done = (ok) => { if (ok && inp.value.trim() && inp.value.trim() !== g.name) cmd("kinetic_group_set", { group: String(g.id), name: inp.value.trim() }).catch(() => renderKinDatasets()); else renderKinDatasets(); };
+      inp.onkeydown = (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+      inp.onblur = () => done(true);
+    };
+    rm.onclick = () => confirm(`Remove group ${g.name} with its ${g.datasets} data sets and their difference maps?`) &&
+      cmd("kinetic_group_remove", { group: String(g.id) }).catch(() => {});
+    box.appendChild(head);
+    if (gf) continue;
+  for (const d of st.datasets.filter((x) => x.group === g.id)) {
     const m = d.map != null ? S.maps.get(d.map) : null;
     const open = KIN.open.has(d.id);
     const row = document.createElement("div");
@@ -2957,7 +3003,7 @@ function renderKinDatasets() {
     row.className = "item kin-row" + (d.reference ? " kin-ref" : "") + (d.use ? "" : " kin-unused") + (cur ? " kin-current" : "");
     row.innerHTML = `<button type="button" class="kin-exp" aria-expanded="${open}" title="${open ? "Hide" : "Show"} this map's controls and the data set's details">${open ? "▾" : "▸"}</button>` +
       `<input type="checkbox" ${m?.info.visible ? "checked" : ""} ${m ? "" : "disabled"} title="${m ? "show its difference map" : d.reference ? "the reference has no difference map" : "no difference map yet: Compute difference maps"}">` +
-      `<input type="radio" name="kin-ref" title="reference (dark): every difference map is against it" ${d.reference ? "checked" : ""}>` +
+      `<input type="radio" name="kin-ref-${g.id}" title="reference (dark) of ${escHtml(g.name)}: its difference maps are against it" ${d.reference ? "checked" : ""}>` +
       `<span class="name"></span><span class="kin-dl"></span>`;
     const [exp] = row.querySelectorAll("button");
     const [cb, radio] = row.querySelectorAll("input");
@@ -2981,6 +3027,7 @@ function renderKinDatasets() {
     f.innerHTML = `<input class="kin-name" spellcheck="false" data-key="n${d.id}" title="name">` +
       `<input class="kin-delay" spellcheck="false" placeholder="delay" title="delay: 3.5 ps, 500 fs, 2 ns or a number in ps" data-key="d${d.id}">` +
       `<label title="in the delay series, the traces and the SVD"><input type="checkbox" ${d.use ? "checked" : ""} ${d.reference ? "disabled" : ""}> in series</label>` +
+      `<select class="kin-grp" title="its group (moving it drops its map until the maps are computed again)"></select>` +
       `<button title="Remove this data set and its difference map">Remove</button>` +
       `<span class="hint kin-kap">${d.kappa2 != null ? `κ² ${d.kappa2.toFixed(2)} (${d.kappa2_source === "set" ? "given" : "half-sets"})`
         : d.kappa2_source?.startsWith("failed") ? `κ² not measured: ${escHtml(d.kappa2_source)}` : "no half-sets: sigmas as given"} · ${escHtml(d.file)}</span>`;
@@ -3001,9 +3048,16 @@ function renderKinDatasets() {
     };
     commit(name, `n${d.id}`, "name");
     commit(delay, `d${d.id}`, "delay");
+    const gs = f.querySelector(".kin-grp");
+    gs.innerHTML = (st.groups || []).map((x) => `<option value="${x.id}">${escHtml(x.name)}</option>`).join("") +
+      `<option value="new">new group</option>`;
+    gs.value = String(d.group);
+    gs.onchange = () => cmd("kinetic_set_data", { dataset: String(d.id),
+      group: gs.value === "new" ? `group ${(st.groups || []).length + 1}` : gs.value }).catch(() => renderKinDatasets());
     f.querySelector("button").onclick = () => cmd("kinetic_remove_data", { datasets: [String(d.id)] });
     det.appendChild(f);
     box.appendChild(det);
+  }
   }
   if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus();
 }
@@ -3079,7 +3133,17 @@ function renderKinetic() {
 function renderMixture() {
   const st = KIN.st;
   if (!st) return;
-  const mix = st.mix;            // the current mixed model and the series' use of it
+  const mix = st.mix;            // the current group's mixed model and the group's use of it
+  const g = (st.groups || []).find((x) => x.current);
+  $("#kin-series-group").textContent = g ? `${g.name}${st.groups.length > 1 ? ` (of ${st.groups.length} groups)` : ""}` : "";
+  const mf = $("#kin-mix-for");
+  if (document.activeElement !== mf) {
+    const cur = curMix();
+    mf.innerHTML = `<option value="0">the current mixed model${cur ? ` (M${cur.id}: ${escHtml(cur.name)})` : " (none)"}</option>` +
+      (S.mixtures || []).map((x) => `<option value="${x.id}">M${x.id}: ${escHtml(x.name)}</option>`).join("");
+    mf.value = String(g?.mixture ?? 0);
+  }
+  mf.disabled = !g;
   renderKinMixModels();
   $("#kin-mix-new").textContent = mix ? "New light copy" : "New mixed model";
   $("#kin-mix-phases").disabled = !mix;
@@ -3702,6 +3766,8 @@ $("#kin-run-next").onclick = () => cmd("kinetic_run_show", { step: 1 }).catch(()
 document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListener("click", () => cmd("kinetic_run_show", { view: b.dataset.view }).catch(() => {})));
 $("#kin-mix-new").onclick = () => curMix() ? mixCmd("mixture_set", { new_light: true }) : mixCmd("mixture_new", {});
 $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
+$("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.target.value });
+$("#kin-group-new").onclick = () => mixCmd("kinetic_group_new", { name: `group ${(KIN.st?.groups || []).length + 1}` });
 $("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
 $("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
 $("#kin-mix-off").onclick = () => mixCmd("kinetic_mixture_off", {});
