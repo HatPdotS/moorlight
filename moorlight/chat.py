@@ -68,7 +68,11 @@ SYSTEM += ("Groups of data sets (Kinetic tab), as TorchRef's kinetic refinement 
            "pairs. kinetic_add_data group=<name> adds to a group (a new name makes one), kinetic_group_new / "
            "kinetic_group_set (name, reference, add, current, mixture) / kinetic_group_remove manage them; the slider, "
            "traces, decomposition and the calc / residual views act on the current group. map_combine makes a map "
-           "that is a weighted sum of maps (e.g. one delay minus another), with its noise SD from the sigmas.\n")
+           "that is a weighted sum of maps (e.g. one delay minus another), with its noise SD from the sigmas. "
+           "kinetic_refine difference-refines the current group's mixed model against its reference and the data set "
+           "at the pointer (space reciprocal: TorchRef, or real; params xyz / b / occupancy, alpha, subset from the "
+           "labelled atoms; mixture_set freeze_dark / freeze_light), then kinetic_refine_accept or _reject; "
+           "kinetic_residual shows the residual map.\n")
 SYSTEM += _tour_guidance()
 
 

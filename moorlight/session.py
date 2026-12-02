@@ -25,6 +25,7 @@ from .commands import COMMANDS, command  # noqa: E402,F401  (COMMANDS is importe
 from .kinetic import KineticMixin  # noqa: E402
 from .analysis import AnalysisMixin  # noqa: E402
 from .mixture import MixtureMixin  # noqa: E402
+from .diffrefine import DiffRefineMixin  # noqa: E402
 
 
 RES = {"chain": ("string", "chain id"), "resseq": ("integer", "residue number")}
@@ -113,7 +114,7 @@ def _looks_like_difference_map(path, ccp4):
     return abs(float(a.mean())) < 0.1 * sd and a.min() < -0.5 * a.max() and a.max() > 3.5 * sd and a.min() < -3.5 * sd
 
 
-class Session(KineticMixin, MixtureMixin, AnalysisMixin):
+class Session(KineticMixin, MixtureMixin, DiffRefineMixin, AnalysisMixin):
     def __init__(self, workdir=None, sample_rate=3.0, remotes=None):
         self.workdir = workdir or os.getcwd()
         self.sample_rate = sample_rate
@@ -160,6 +161,7 @@ class Session(KineticMixin, MixtureMixin, AnalysisMixin):
         self.remotes.note = self.say
         self._kinetic_init()
         self._mixture_init()
+        self._diffrefine_init()
         self._analysis_init()
 
     # ------------------------------------------------------------ plumbing

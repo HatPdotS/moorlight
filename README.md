@@ -157,6 +157,9 @@ traces of a site against delay, and a view of a kinetic refinement run.
 - **Data set list**: every row is its difference map: the tick shows it as in the Maps list (all unticked to start),
   ▸ opens the map's controls and the data set's name, delay, whether it is in the series / traces / decomposition,
   its κ² and removal; the heading folds the list.
+- **Layout**: every section of the Kinetic tab (Data sets, Difference maps, Delay series, Mixed model, Refine,
+  Kinetic run, Site trace) is a block that folds on its heading; which ones are open is remembered per browser. The
+  Delay series block starts with the group it shows (a picker: each group with its number of maps and its reference).
 - **Groups of data sets**: as the experiments of TorchRef's kinetic refinement (`{experiment: [dark, light, ...]}`,
   e.g. a scan against its dark and the 3.5 ps and 45 ps light/dark pairs each against their own dark). Each group has
   its own reference (● on a row), difference maps (against that reference, with the same TorchRef pipeline) and delay
@@ -227,6 +230,21 @@ traces of a site against delay, and a view of a kinetic refinement run.
   Recomputing the difference maps applies the mixed model again; *Off* returns the series to TorchRef's maps (the
   mixed model stays). Commands: `mixture_new`, `mixture_set`, `mixture_close`, `mixture_write`, and in the Kinetic tab
   `kinetic_update_phases`, `kinetic_series_view`, `kinetic_fcalc_map`, `kinetic_mixture_off`.
+- **Refine** (Kinetic tab, under the mixed model): difference refinement of the current group's mixed model against
+  the group's data: its reference (dark data) and the data set at the series pointer (light data), e.g. the light
+  model against the 3.5 ps pair. *Reciprocal* is TorchRef's collection difference refinement
+  (`torchref.cli.collection_difference_refine`: the dark and light models in a ModelCollection at fractions
+  (1 − α, α), the two data sets scaled jointly, a CollectionScaler, the difference target with the light's geometry
+  and ADP restraints and the dark/light similarity, in blocks with difference weights 5, 3, 2 and the scale and
+  solvent refitted after each); it runs in the background and the models update after each block. *Real* fits the
+  light to that data set's observed difference map (the difference target, live). What refines: **xyz**, **B**,
+  **occupancy** (atoms below full occupancy, e.g. altlocs) and **α** (B, occupancy and α in reciprocal space), the
+  **subset** (the labelled atoms, their residues, residues within N Å of them, or all), and the mixed model's
+  components: **❄** on its dark / light rows freezes one (default: the dark frozen; an unfrozen dark is refined
+  against its own data with its own restraints). **Accept** keeps it (α too) and the calc / residual maps follow,
+  **Reject** puts the models back (also by undo). **Residual** shows the group's residual map at the pointer
+  (observed minus the mixed model's calculated difference). Commands: `kinetic_refine`, `kinetic_refine_accept`,
+  `kinetic_refine_reject`, `kinetic_refine_cancel`, `kinetic_residual`, `mixture_set freeze_dark / freeze_light`.
 - **Kinetic run** (Open run…): a kinetic refinement folder (`history.json`, `predictions.npz`, `dark.pdb`,
   `species_<X>.pdb`): its models, scheme, time constants and activations, the populations of every data set, and per
   data set the observed difference, the model's predicted difference and the residual (on the dark model's TorchRef

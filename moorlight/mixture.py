@@ -187,6 +187,7 @@ class MixtureMixin:
         return {"id": mx["id"], "name": mx["name"], "dark": mx["dark"], "light": mx["light"], "alpha": mx["alpha"],
                 "fcalc_map": mx["fcalc_map"] if mx["fcalc_map"] in self.maps else None, "note": mx["note"],
                 "dark_name": name(mx["dark"]), "light_name": name(mx["light"]), "current": mx["id"] == self.mix_current,
+                "frozen": dict(mx.get("frozen") or {"dark": True, "light": False}),
                 "visible": all(m is not None and m.visible for m in comps)}
 
     def mixtures_state(self):
@@ -223,7 +224,7 @@ class MixtureMixin:
     def mixture_new(self, dark=None, light=None, alpha=None, new_light=False, name=None):
         mid = self._mix_next
         mx = {"id": mid, "name": name or f"mixed model {mid}", "dark": None, "light": None, "alpha": None,
-              "fcalc_map": None, "note": ""}
+              "fcalc_map": None, "note": "", "frozen": {"dark": True, "light": False}}
         prev = self.mix_current
         self._mix_configure(mx, dark, light, alpha, new_light or light is None)
         self._mix_next += 1
@@ -236,15 +237,22 @@ class MixtureMixin:
 
     @command("Mixed model: change one (default: the current): its dark, light, alpha, name; visible shows or hides "
              "both its models; current=true makes it the current mixed model; new_light copies its dark as a new "
-             "light model.",
+             "light model; freeze_dark / freeze_light: a frozen component does not change in difference refinement "
+             "(default: the dark frozen, the light refined).",
              {"mixture": ("string", "id or name (default: the current)"), "dark": ("integer", "model id"),
               "light": ("integer", "model id"), "alpha": ("number", "light fraction, 0 to 1"),
               "name": ("string", ""), "visible": ("boolean", "show / hide its dark and light"),
               "current": ("boolean", "make it the current mixed model"),
-              "new_light": ("boolean", "a copy of the dark as the light")})
+              "new_light": ("boolean", "a copy of the dark as the light"),
+              "freeze_dark": ("boolean", ""), "freeze_light": ("boolean", "")})
     def mixture_set(self, mixture=None, dark=None, light=None, alpha=None, name=None, visible=None, current=None,
-                    new_light=False):
+                    new_light=False, freeze_dark=None, freeze_light=None):
         mx = self._mixture(mixture)
+        fz = mx.setdefault("frozen", {"dark": True, "light": False})
+        if freeze_dark is not None:
+            fz["dark"] = bool(freeze_dark)
+        if freeze_light is not None:
+            fz["light"] = bool(freeze_light)
         switched = bool(current) and self.mix_current != mx["id"]
         if switched:
             self.mix_current = mx["id"]
@@ -567,6 +575,8 @@ class MixtureMixin:
             if mx["dark"] in self.molecules and mx["light"] in self.molecules:
                 e = {"name": mx["name"], "dark": self.molecules[mx["dark"]].name,
                      "light": self.molecules[mx["light"]].name, "alpha": mx["alpha"]}
+                if mx.get("frozen") and mx["frozen"] != {"dark": True, "light": False}:
+                    e["frozen"] = mx["frozen"]
                 if mx["id"] == self.mix_current:
                     e["current"] = True
                 out.append(e)
@@ -585,6 +595,9 @@ class MixtureMixin:
             except Exception as ex:
                 errors.append(f"mixed model {e.get('name')}: {ex}")
                 continue
+            if e.get("frozen"):
+                self.mixtures[info["id"]]["frozen"] = {"dark": bool(e["frozen"].get("dark", True)),
+                                                       "light": bool(e["frozen"].get("light", False))}
             if e.get("current"):
                 current = info["id"]
         if current is not None:

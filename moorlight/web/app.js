@@ -2003,7 +2003,21 @@ function mixItem(mx, owner, open = false, foldable = false) {
     comps.className = "mix-comps";
     for (const [role, id] of [["dark", mx.dark], ["light", mx.light]]) {
       const m = S.mols.get(id);
-      if (m) { comps.appendChild(molItem(id, m, role)); continue; }
+      if (m) {
+        const row = molItem(id, m, role);
+        const frozen = !!mx.frozen?.[role];
+        const fz = document.createElement("button");
+        fz.type = "button";
+        fz.className = "mix-freeze" + (frozen ? " on" : "");
+        fz.textContent = "❄";
+        fz.setAttribute("aria-pressed", String(frozen));
+        fz.title = frozen ? `frozen: difference refinement leaves the ${role} as it is (click: refine it)`
+          : `refined by difference refinement (click: freeze the ${role})`;
+        fz.onclick = () => cmd("mixture_set", { mixture: M, [role === "dark" ? "freeze_dark" : "freeze_light"]: !frozen }).catch(() => {});
+        row.insertBefore(fz, row.children[1]);
+        comps.appendChild(row);
+        continue;
+      }
       const d = document.createElement("div");
       d.className = "item";
       d.innerHTML = `<span class="role-label">${role}</span><span class="hint" style="flex:1">model closed: ${role === "dark" ? "D" : "L"} on another model</span>`;
@@ -2920,7 +2934,6 @@ $("#slice-atoms").addEventListener("click", async () => {
 // (server: kinetic.py), the delay series of those maps (one shown at a time, one level in noise SD for all), and a
 // site trace: the series maps' mean in a sphere at a clicked atom against delay, with a fit.
 const KIN = { st: null, playing: false, logX: false, draft: new Map(), open: new Set(), folded: false, gfold: new Set() };
-try { KIN.folded = localStorage.getItem("moorlight.kinFolded") === "1"; } catch {}
 try { KIN.logX = localStorage.getItem("moorlight.kinLog") === "1"; } catch {}
 function fmtDelay(ps) {
   if (ps == null || !Number.isFinite(ps)) return "–";
@@ -2949,13 +2962,8 @@ function renderKinDatasets() {
   if (!st) return;
   const box = $("#kin-ds");
   for (const m of S.maps.values()) m.uis = (m.uis || []).filter((u) => u.owner !== "kin");
-  $("#kin-ds-toggle").textContent = KIN.folded ? "▸" : "▾";
-  $("#kin-ds-toggle").setAttribute("aria-expanded", String(!KIN.folded));
   const ng = st.groups?.length || 0;
   $("#kin-ds-count").textContent = st.datasets.length ? `${st.datasets.length} in ${ng} group${ng === 1 ? "" : "s"}` : "";
-  box.classList.toggle("hidden", KIN.folded);
-  $("#kin-ds-actions").classList.toggle("hidden", KIN.folded);
-  if (KIN.folded) return;
   const focused = document.activeElement?.closest?.("#kin-ds") ? document.activeElement.dataset.key : null;
   box.innerHTML = st.datasets.length || ng ? "" : `<div class="hint">No data sets yet: Add data… (MTZs with F/SIGF, one per delay, and the dark).</div>`;
   // groups (as TorchRef's kinetic refinement: an experiment with its own dark): a heading that folds, a tick that
@@ -3134,6 +3142,7 @@ function renderKinetic() {
   renderRun();
   renderSvd();
   renderMixture();
+  renderRefine();
   renderMapList();
 }
 // The mixed model: dark + light molecules with a light fraction α (server: mixture.py)
@@ -3143,6 +3152,13 @@ function renderMixture() {
   const mix = st.mix;            // the current group's mixed model and the group's use of it
   const g = (st.groups || []).find((x) => x.current);
   $("#kin-series-group").textContent = g ? `${g.name}${st.groups.length > 1 ? ` (of ${st.groups.length} groups)` : ""}` : "";
+  const gs = $("#kin-series-grp");
+  if (document.activeElement !== gs) {
+    gs.innerHTML = (st.groups || []).map((x) => `<option value="${x.id}">${escHtml(x.name)} · ${x.maps} map${x.maps === 1 ? "" : "s"}` +
+      `${x.reference_name ? ` against ${escHtml(x.reference_name)}` : " (no reference)"}</option>`).join("") || `<option value="">(no groups yet)</option>`;
+    gs.value = g ? String(g.id) : "";
+  }
+  gs.disabled = !(st.groups || []).length;
   const mf = $("#kin-mix-for");
   if (document.activeElement !== mf) {
     const cur = curMix();
@@ -3165,6 +3181,35 @@ function renderMixture() {
   $("#kin-mix-sum").textContent = mix ? `M${mix.id} · α ${+(100 * mix.alpha).toFixed(3)} % · phases: ` +
     (mix.phases ? `mixed model${mix.updated ? ` (${mix.updated})` : ""}` : "phase model") + (view !== "observed" ? ` · ${view}` : "") : "";
   $("#kin-mix-note").textContent = mix?.note || "";
+}
+// Refine: the current group's mixed model against the group's data (its reference and the data set at the pointer)
+const REF = { space: "reciprocal" };
+try { Object.assign(REF, JSON.parse(localStorage.getItem("moorlight.kinRefine") || "{}")); } catch {}
+function saveRef() { try { localStorage.setItem("moorlight.kinRefine", JSON.stringify(REF)); } catch {} }
+function renderRefine() {
+  const st = KIN.st;
+  if (!st) return;
+  const r = st.refine, mix = st.mix;
+  const g = (st.groups || []).find((x) => x.current);
+  const cur = st.index != null ? st.series[st.index] : null;
+  $("#kin-ref-data").textContent = !mix ? "needs a mixed model for this group"
+    : !g?.reference_name || !cur ? "needs the group's difference maps"
+    : `${mix.name} against ${g.name}: ${g.reference_name} (dark) · ${cur.name} (light, at the pointer) · ` +
+      `${["dark", "light"].filter((c) => !mix.frozen?.[c]).join(" + ") || "nothing"} refined (❄ freezes)`;
+  document.querySelectorAll("#kin-ref-space button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.space === REF.space)));
+  const real = REF.space === "real";
+  for (const id of ["#kin-ref-b", "#kin-ref-occ", "#kin-ref-alpha"]) $(id).disabled = real;
+  const running = !!r?.running, pending = !!r?.pending;
+  $("#kin-ref-run").disabled = running || pending || !mix || !cur;
+  $("#kin-ref-accept").disabled = !pending || running;
+  $("#kin-ref-reject").disabled = !pending || running;
+  $("#kin-ref-stop").disabled = !running;
+  $("#kin-ref-radius").disabled = $("#kin-ref-subset").value !== "near";
+  const resid = mix?.view === "residual";
+  $("#kin-ref-residual").setAttribute("aria-pressed", String(resid));
+  $("#kin-ref-residual").disabled = !mix;
+  $("#kin-ref-sum").textContent = r ? (running ? `running ${r.block || 0}/${r.blocks || "?"}` : pending ? "to accept or reject" : "") : "";
+  $("#kin-ref-msg").textContent = r?.message || "";
 }
 async function mixCmd(name, args, busy) {
   if (busy) status(busy);
@@ -3774,6 +3819,18 @@ document.querySelectorAll("#kin-run-view button").forEach((b) => b.addEventListe
 $("#kin-mix-new").onclick = () => curMix() ? mixCmd("mixture_set", { new_light: true }) : mixCmd("mixture_new", {});
 $("#btn-mix-new").onclick = () => mixCmd("mixture_new", {});
 $("#kin-mix-for").onchange = (e) => mixCmd("kinetic_group_set", { mixture: e.target.value });
+document.querySelectorAll("#kin-ref-space button").forEach((b) => b.addEventListener("click", () => { REF.space = b.dataset.space; saveRef(); renderRefine(); }));
+$("#kin-ref-subset").onchange = () => renderRefine();
+$("#kin-ref-run").onclick = () => {
+  const params = [["xyz", "#kin-ref-xyz"], ["b", "#kin-ref-b"], ["occupancy", "#kin-ref-occ"]].filter(([, id]) => $(id).checked && !$(id).disabled).map(([p]) => p);
+  if (!params.length && !$("#kin-ref-alpha").checked) { status("Refine: tick xyz, B, occupancy or α"); return; }
+  mixCmd("kinetic_refine", { space: REF.space, params: params.length ? params : ["xyz"], alpha: $("#kin-ref-alpha").checked && REF.space !== "real",
+    subset: $("#kin-ref-subset").value, radius: +$("#kin-ref-radius").value || 5 }, "Setting up the difference refinement…");
+};
+$("#kin-ref-accept").onclick = () => mixCmd("kinetic_refine_accept", {});
+$("#kin-ref-reject").onclick = () => mixCmd("kinetic_refine_reject", {});
+$("#kin-ref-stop").onclick = () => mixCmd("kinetic_refine_cancel", {});
+$("#kin-ref-residual").onclick = () => mixCmd("kinetic_residual", { residual: KIN.st?.mix?.view !== "residual" });
 $("#kin-group-new").onclick = () => mixCmd("kinetic_group_new", { name: `group ${(KIN.st?.groups || []).length + 1}` });
 $("#kin-mix-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "mixture" }, "Re-phasing the difference maps with the mixed model…");
 $("#kin-mix-dark-phases").onclick = () => mixCmd("kinetic_update_phases", { source: "dark" });
@@ -3857,11 +3914,17 @@ labelCountUI();
 $("#btn-maps-hide").onclick = () => cmd("hide_maps").then(() => status("all maps hidden")).catch(() => {});
 $("#kin-trace").onclick = () => setTool("trace");
 $("#kin-add").onclick = () => openDialog("data");
-$("#kin-ds-toggle").onclick = () => {
-  KIN.folded = !KIN.folded;
-  try { localStorage.setItem("moorlight.kinFolded", KIN.folded ? "1" : "0"); } catch {}
-  renderKinDatasets();
-};
+// Kinetic tab: every section is a block that folds (its summary); which ones are open is remembered per browser
+document.querySelectorAll("#tab-kinetic details.kin-block").forEach((det) => {
+  const key = `moorlight.kin.${det.dataset.key}`;
+  try { const v = localStorage.getItem(key); if (v) det.open = v === "open"; } catch {}
+  det.addEventListener("toggle", () => {
+    try { localStorage.setItem(key, det.open ? "open" : "closed"); } catch {}
+    if (det.open && det.dataset.key === "trace") renderKinPlot();
+    if (det.open && det.dataset.key === "run") renderRun();
+  });
+});
+$("#kin-series-grp").onchange = (e) => cmd("kinetic_group_set", { group: e.target.value, current: true }).catch(() => {});
 $("#btn-kin-add").onclick = () => openDialog("data");
 
 // ------------------------------------------------------------------- start

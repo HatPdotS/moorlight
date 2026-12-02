@@ -2,6 +2,12 @@
 
 ## 0.4.0 (unreleased)
 
+- Kinetic tab: every section is a foldable block (remembered per browser); the Delay series block has a group
+  picker.
+- **Difference refinement of a mixed model** (Kinetic tab, Refine): against the current group's reference and the
+  data set at the pointer, in reciprocal space with TorchRef's collection difference refinement (background, blocks
+  5/3/2) or in real space (live); xyz / B / occupancy / α, a subset from the labelled atoms, ❄ to freeze the mixed
+  model's dark or light; accept / reject; Residual shows the group's residual map.
 - Models: mixed models are parents of their dark and light (indented under them, foldable); their models are not
   listed again at the top. A mixed model's name makes it current (no ● button).
 - **map_combine**: a map that is a weighted sum of maps (e.g. 45 ps − 3.5 ps), on their Fourier coefficients when

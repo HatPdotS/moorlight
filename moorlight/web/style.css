@@ -53,6 +53,9 @@ h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spac
 .mix-comps { margin: 0 0 3px 9px; padding-left: 8px; border-left: 2px solid #3a3f4a; }
 .mixitem > .item .name { cursor: pointer; font-weight: 600; }
 .mixitem.mix-current > .item .name { color: var(--accent); }
+.item .mix-freeze { padding: 0 3px; border: none; background: none; color: #444; font-size: 12px; line-height: 14px; }
+.item .mix-freeze.on { color: #7fd0ff; }
+#kin-ref-residual[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .mixitem > .item .kin-exp { padding: 0 4px; border: none; background: none; color: var(--muted); font-size: 11px; width: 16px; }
 .mix-comps .item { border-bottom: none; }
 .item .mix-parts { color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -296,3 +299,8 @@ details.decomp[open] > summary { border-bottom: 1px solid var(--border); margin-
 #ana-note { width: 100%; margin: 4px 0; }
 #tab-ana details.decomp > summary { font-weight: 600; }
 #tabs button.pulse { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* Kinetic tab: sections as blocks that fold (as the Decomp tab's) */
+#tab-kinetic details.kin-block { margin: 6px 0; }
+#tab-kinetic details.kin-block > summary { font-size: 12px; }
+#tab-kinetic details.kin-block > summary .hint { font-size: 11px; }

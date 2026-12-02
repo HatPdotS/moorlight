@@ -196,11 +196,13 @@
         <div id="peak-list"></div>
       </div>
       <div id="tab-kinetic" class="tab hidden">
-        <h3 class="h3-row"><button id="kin-ds-toggle" class="fold" aria-expanded="true" aria-controls="kin-ds" title="Fold or unfold the list">▾</button>Data sets
-          <span class="hint"><span id="kin-ds-count"></span> · groups, each against its own reference · tick: show the map · ● reference · ▸ controls and details</span></h3>
+        <details class="decomp kin-block" data-key="datasets" open>
+          <summary>Data sets <span class="hint"><span id="kin-ds-count"></span> · groups, each against its own reference · tick: show the map · ● reference · ▸ controls and details</span></summary>
         <div id="kin-ds"></div>
         <div class="row" id="kin-ds-actions"><button id="kin-add" title="Add MTZs to the current group">Add data…</button><button id="kin-group-new" title="A new group of data sets (its own reference, difference maps and delay series), e.g. a light/dark pair; it becomes current, and Add data… fills it">New group</button><button id="kin-clear" title="Remove every data set and its difference map">Remove all</button></div>
-        <h3>Difference maps <span class="hint">TorchRef, as torchref.difference-map</span></h3>
+        </details>
+        <details class="decomp kin-block" data-key="diffmaps" open>
+          <summary>Difference maps <span class="hint">TorchRef, as torchref.difference-map</span></summary>
         <div class="row"><label style="width:62px" title="its phases, fitted to the reference data, carry the maps">phases</label><select id="kin-model" style="flex:1"></select></div>
         <div class="row"><label style="width:62px">weight</label><select id="kin-weight">
             <option value="W_InVa">inverse variance (W_InVa)</option><option value="W_Q">q (W_Q)</option><option value="none">none</option></select>
@@ -209,7 +211,10 @@
           <label title="off: the sigmas are trusted (TorchSX merges). On: scale each data set's sigmas by kappa, measured from its half-set merges (name_half1.mtz / name_half2.mtz next to it)"><input type="checkbox" id="kin-kappa"> κ from half-sets</label></div>
         <div class="row"><button id="kin-compute">Compute difference maps</button><button id="kin-cancel" class="hidden">Cancel</button></div>
         <div id="kin-job" class="hint"></div>
-        <h3>Delay series <span class="hint" id="kin-series-group"></span></h3>
+        </details>
+        <details class="decomp kin-block" data-key="series" open>
+          <summary>Delay series <span class="hint" id="kin-series-group"></span></summary>
+        <div class="row"><label style="width:62px" title="the group whose delay series the slider, steps, morph, traces, decomposition and refinement use">group</label><select id="kin-series-grp" style="flex:1" aria-label="Group of the delay series"></select></div>
         <div class="row kin-series"><button id="kin-prev" title="Previous delay ([)">◀</button>
           <input type="range" id="kin-slider" min="0" max="0" step="1" value="0" style="flex:1" aria-label="Delay">
           <button id="kin-next" title="Next delay (])">▶</button><button id="kin-play" aria-pressed="false" title="Step through the delays">Play</button>
@@ -224,7 +229,9 @@
           <label title="contour of the series, run and decomposition maps">level ± <input id="kin-level" type="number" step="any" min="0" style="width:56px"></label>
           <select id="kin-scale" title="what the level is measured in; switching keeps the shown contour where it is">
             <option value="noise">noise SD (sigmas)</option><option value="rms">map rms</option><option value="dark">× dark rms</option></select></div>
-        <h3>Mixed model <span class="hint" id="kin-mix-sum"></span></h3>
+        </details>
+        <details class="decomp kin-block" data-key="mixture" open>
+          <summary>Mixed model <span class="hint" id="kin-mix-sum"></span></summary>
         <div class="row"><label style="width:62px" title="the mixed model the current group's phases and calc / residual views come from">for group</label><select id="kin-mix-for" style="flex:1" aria-label="Mixed model of the current group"></select></div>
         <div id="kin-mix-models" title="the current mixed model (as in Models): its dark state (by default the phase model, from which the difference maps' F_dark was computed) and its light state (difference refinement moves it, with the dark as reference); D and L on any model's row set them"></div>
         <div class="row"><button id="kin-mix-new" title="a new mixed model, or a new light copy of the current one's dark">New mixed model</button>
@@ -234,7 +241,25 @@
           <button type="button" data-view="observed" aria-pressed="true" title="the data set's difference |F_light| − |F_dark|, measured">Observed</button><button type="button" data-view="calc" aria-pressed="false" title="the mixed model's difference |F_mix| − |F_dark| (same weight and phases)">Calc</button><button type="button" data-view="residual" aria-pressed="false" title="observed − calc: what the mixed model does not explain">Residual</button></div>
         <div class="row"><button id="kin-fcalc" title="a map of F_mix (scaled to the data) with its phases">Fcalc map</button>
           <button id="kin-mix-off" title="the series back to TorchRef's maps (observed, phase model phases); the mixed model stays">Off</button><span id="kin-mix-note" class="hint" style="flex:1"></span></div>
-        <h3>Kinetic run <span class="hint" id="kin-run-name"></span></h3>
+        </details>
+        <details class="decomp kin-block" data-key="refine" open>
+          <summary>Refine <span class="hint" id="kin-ref-sum"></span></summary>
+        <div class="row"><span class="hint" id="kin-ref-data" style="flex:1"></span></div>
+        <div class="row seg" id="kin-ref-space" role="group" aria-label="Refinement space">
+          <button type="button" data-space="reciprocal" aria-pressed="true" title="TorchRef's collection difference refinement against the dark and light data (difference target, geometry and ADP restraints, dark/light similarity)">Reciprocal</button><button type="button" data-space="real" aria-pressed="false" title="the light fitted to the observed difference map (live: drag atoms, then accept or reject)">Real</button></div>
+        <div class="row"><label title="coordinates"><input type="checkbox" id="kin-ref-xyz" checked> xyz</label>
+          <label title="B factors (reciprocal space)"><input type="checkbox" id="kin-ref-b"> B</label>
+          <label title="occupancies of atoms below full occupancy, e.g. altlocs (reciprocal space)"><input type="checkbox" id="kin-ref-occ"> occupancy</label>
+          <label title="the light fraction α of the mixed model (reciprocal space)"><input type="checkbox" id="kin-ref-alpha"> α</label></div>
+        <div class="row"><label style="width:62px" title="which atoms move (of the unfrozen components: ❄ on the mixed model's rows)">subset</label>
+          <select id="kin-ref-subset" style="flex:1"><option value="residues">residues of the labelled atoms</option><option value="labelled">labelled atoms</option><option value="near">residues within … of the labelled atoms</option><option value="all">all atoms</option></select>
+          <input id="kin-ref-radius" type="number" value="5" step="0.5" min="1" style="width:46px" title="Å (within)"> Å</div>
+        <div class="row"><button id="kin-ref-run">Refine</button><button id="kin-ref-accept">Accept</button><button id="kin-ref-reject">Reject</button><button id="kin-ref-stop" title="stop after the current block">Stop</button>
+          <button id="kin-ref-residual" aria-pressed="false" title="show the group's residual map at the pointer: observed minus the mixed model's calculated difference (again: observed)">Residual</button></div>
+        <div id="kin-ref-msg" class="hint"></div>
+        </details>
+        <details class="decomp kin-block" data-key="run" open>
+          <summary>Kinetic run <span class="hint" id="kin-run-name"></span></summary>
         <div class="row"><button id="kin-run-open">Open run…</button><button id="kin-run-close" class="hidden">Close run</button></div>
         <div id="kin-run" class="hidden">
           <div id="kin-run-sum" class="hint"></div>
@@ -247,7 +272,9 @@
           <div id="kin-run-cur" class="hint"></div>
           <div id="kin-run-map"></div>
         </div>
-        <h3>Site trace</h3>
+        </details>
+        <details class="decomp kin-block" data-key="trace" open>
+          <summary>Site trace</summary>
         <div class="row hidden" id="kin-src-row"><label style="width:62px">from</label><select id="kin-src" style="flex:1">
           <option value="series">the delay series (difference maps of the data sets)</option>
           <option value="run">the kinetic run: observed and model</option></select></div>
@@ -258,6 +285,7 @@
         <div class="row"><label><input type="checkbox" id="kin-log"> log delay axis</label><span style="flex:1"></span><button id="kin-retrace" title="Trace the same site again (after changing radius, fit or maps)">Again</button><button id="kin-site-add" title="Keep this site in the Analysis tab (with this radius)">Add as site</button><button id="kin-csv" title="Copy the trace as CSV">Copy CSV</button></div>
         <div id="kin-plot"></div>
         <div id="kin-fitres" class="hint"></div>
+        </details>
       </div>
       <div id="tab-svd" class="tab hidden">
         <h3>Decomposition <span class="hint">of difference maps, each in its own noise units; one section per method</span></h3>
